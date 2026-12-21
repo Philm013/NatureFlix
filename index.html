@@ -195,6 +195,10 @@
           <div class="drift-next" id="drift-next">Next window soon…</div>
         </div>
         <div class="drift-actions">
+          <button class="drift-skip drift-queue-btn drift-shuffle-btn" id="btn-drift-shuffle" type="button" title="Toggle Shuffle (S)" aria-label="Shuffle Drift" aria-pressed="false">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+            <span>Shuffle</span>
+          </button>
           <button class="drift-skip drift-queue-btn" id="btn-drift-share" type="button" title="Share this Drift at the current stop" aria-label="Share Drift">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
             <span>Share</span>
@@ -670,6 +674,7 @@
       </div>
     </aside>
     <!-- Translucent Slide-Out Drift Queue Playlist Drawer -->
+    <div id="drift-queue-backdrop" class="dq-backdrop hidden" aria-hidden="true"></div>
     <aside id="drift-queue-panel" class="drift-queue-panel hidden" role="dialog" aria-modal="false" aria-label="Drift Playlist">
       <div class="dq-head">
         <div class="dq-title-wrap">
@@ -678,6 +683,10 @@
           <div class="dq-sub" id="dq-sub">0 stops</div>
         </div>
         <div class="dq-head-actions">
+          <button class="drift-skip drift-queue-btn drift-shuffle-btn" id="btn-dq-shuffle" type="button" title="Toggle Shuffle (S)" aria-label="Shuffle Drift" aria-pressed="false">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+            <span>Shuffle</span>
+          </button>
           <button class="drift-skip drift-queue-btn" id="btn-dq-share" type="button" title="Share this Drift playlist" aria-label="Share Drift Playlist">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
             <span>Share</span>

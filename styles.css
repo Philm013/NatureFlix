@@ -1660,11 +1660,23 @@ body.hud-hidden.placard-peek .stage-vignette {
 .drift-skip:hover { background: rgba(255, 255, 255, 0.2); }
 .drift-queue-btn { gap: 5px; }
 .drift-queue-btn.is-open,
+.drift-shuffle-btn.is-active,
 #btn-dock-queue.is-open {
   background: rgba(52, 211, 153, 0.22);
   border-color: rgba(52, 211, 153, 0.55);
   color: #a7f3d0;
 }
+
+/* Click-off backdrop for Drift Queue (also catches clicks over iframes) */
+.dq-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 31;
+  background: rgba(2, 6, 15, 0.28);
+  backdrop-filter: blur(1px);
+  -webkit-backdrop-filter: blur(1px);
+}
+.dq-backdrop.hidden { display: none; }
 
 /* Translucent Slide-Out Drift Playlist Drawer */
 .drift-queue-panel {
@@ -1905,7 +1917,7 @@ body.hud-hidden.placard-peek .stage-vignette {
     top: 100%;
     left: max(18px, var(--safe-l));
     width: fit-content;
-    max-width: min(560px, calc(100vw - 36px - var(--safe-l) - var(--safe-r)));
+    max-width: min(700px, calc(100vw - 36px - var(--safe-l) - var(--safe-r)));
     padding: 5px 8px 5px 10px;
     gap: 8px;
     border-radius: 0 0 12px 12px;

@@ -104,6 +104,8 @@
     // Drift Expedition state
     driftTour: null,
     driftQueue: [],
+    driftOriginalQueue: [],
+    driftShuffled: false,
     driftIdx: 0,
     driftElapsed: 0,
     driftConsecutiveErrors: 0,
@@ -2473,6 +2475,7 @@
     ].filter((el) => el && isElemFocusable(el));
     if (topItems.length) rows.push({ key: "live:top", items: topItems });
     const driftItems = [
+      $("btn-drift-shuffle"),
       $("btn-drift-share"),
       $("btn-drift-queue"),
       $("btn-drift-skip"),
@@ -3644,13 +3647,18 @@
     updateNavHighlight();
 
     state.driftTour = tourObj || { id: "custom", name: label };
-    state.driftQueue = queue;
-    state.driftIdx = startIdx;
+    state.driftOriginalQueue = [...queue];
+    state.driftShuffled = !!opts.shuffled;
+    const targetInitial = queue[startIdx];
+    state.driftQueue = state.driftShuffled
+      ? shuffleKeepingFirst(queue, targetInitial?.id)
+      : [...queue];
+    state.driftIdx = state.driftShuffled ? 0 : startIdx;
     state.driftElapsed = 0;
     state.driftConsecutiveErrors = 0;
     recordDriftProgress();
     $("drift-pill").classList.remove("hidden");
-    const target = queue[startIdx];
+    const target = state.driftQueue[state.driftIdx];
     const alreadyPlaying = !wasOnHome && !!opts.keepPlayingCurrent && !!state.current && state.current.id === target.id && !isCurrentPaused();
     if (!alreadyPlaying) {
       tuneStream(target, { skipRecent: true, fromDrift: true });
@@ -3658,12 +3666,64 @@
       showHud(true);
     }
     updateDriftUI();
+    syncDriftShuffleButtons();
     if (isRemoteMode() && !alreadyPlaying) {
       const msg = startIdx > 0
         ? `Resumed at stop ${startIdx + 1}/${queue.length} • Up/Down skip`
         : "Drift started • Up/Down skip • Back shows/hides controls";
       showToast(msg, 2600);
     }
+  }
+
+  function shuffleKeepingFirst(queue, currentId) {
+    const arr = [...queue];
+    let first = null;
+    if (currentId) {
+      const idx = arr.findIndex((s) => s.id === currentId);
+      if (idx >= 0) first = arr.splice(idx, 1)[0];
+    }
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return first ? [first, ...arr] : arr;
+  }
+
+  function syncDriftShuffleButtons() {
+    const on = !!(state.mode === "drift" && state.driftShuffled);
+    for (const id of ["btn-drift-shuffle", "btn-dq-shuffle"]) {
+      const el = $(id);
+      if (!el) continue;
+      el.classList.toggle("is-active", on);
+      el.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  }
+
+  function toggleDriftShuffle() {
+    if (state.mode !== "drift" || state.driftQueue.length < 2) {
+      showToast("Start a Drift with 2+ stops to shuffle");
+      return false;
+    }
+    const cur = state.driftQueue[state.driftIdx] || state.current;
+    if (!state.driftShuffled) {
+      if (!state.driftOriginalQueue.length) state.driftOriginalQueue = [...state.driftQueue];
+      state.driftQueue = shuffleKeepingFirst(state.driftQueue, cur?.id);
+      state.driftIdx = 0;
+      state.driftShuffled = true;
+      showToast("Shuffle ON — current stop kept first", 2200);
+    } else {
+      const restored = state.driftOriginalQueue.length ? [...state.driftOriginalQueue] : [...state.driftQueue];
+      const nextIdx = cur ? restored.findIndex((s) => s.id === cur.id) : 0;
+      state.driftQueue = restored;
+      state.driftIdx = nextIdx >= 0 ? nextIdx : 0;
+      state.driftShuffled = false;
+      showToast("Shuffle OFF — original order restored", 2200);
+    }
+    recordDriftProgress();
+    syncDriftShuffleButtons();
+    updateDriftUI();
+    renderDriftQueueList();
+    return true;
   }
 
   function syncDriftQueueButtons() {
@@ -3689,7 +3749,7 @@
       return;
     }
     $("dq-title").textContent = state.driftTour.name || "Drift Playlist";
-    $("dq-sub").textContent = `Stop ${state.driftIdx + 1} of ${state.driftQueue.length}`;
+    $("dq-sub").textContent = `Stop ${state.driftIdx + 1} of ${state.driftQueue.length}${state.driftShuffled ? " • Shuffled" : ""}`;
     const now = new Date();
     listEl.innerHTML = state.driftQueue.map((s, idx) => {
       const active = idx === state.driftIdx;
@@ -3747,6 +3807,8 @@
     document.body.classList.remove("hud-hidden", "placard-peek");
     state.driftQueueOpen = true;
     const panel = $("drift-queue-panel");
+    const backdrop = $("drift-queue-backdrop");
+    if (backdrop) backdrop.classList.remove("hidden");
     if (panel) {
       panel.classList.remove("hidden");
       requestAnimationFrame(() => panel.classList.add("is-open"));
@@ -3754,6 +3816,7 @@
     document.body.classList.add("drift-queue-open");
     renderDriftQueueList();
     syncDriftQueueButtons();
+    syncDriftShuffleButtons();
     requestAnimationFrame(() => {
       const cur = document.querySelector("#drift-queue-list .dq-item.is-current");
       if (cur) {
@@ -3768,6 +3831,8 @@
     if (!state.driftQueueOpen) return false;
     state.driftQueueOpen = false;
     const panel = $("drift-queue-panel");
+    const backdrop = $("drift-queue-backdrop");
+    if (backdrop) backdrop.classList.add("hidden");
     if (panel) {
       panel.classList.remove("is-open");
       setTimeout(() => {
@@ -3792,12 +3857,15 @@
   function stopDrift() {
     state.driftTour = null;
     state.driftQueue = [];
+    state.driftOriginalQueue = [];
+    state.driftShuffled = false;
     state.driftIdx = 0;
     state.driftElapsed = 0;
     state.driftConsecutiveErrors = 0;
     closeDriftQueue();
     $("drift-pill").classList.add("hidden");
     syncDriftQueueButtons();
+    syncDriftShuffleButtons();
   }
 
   function advanceDrift(delta = 1, quiet = false, opts = {}) {
@@ -5214,6 +5282,13 @@
         if (t) shareTour(t);
       }
     });
+    $("drift-queue-backdrop")?.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeDriftQueue();
+    });
+    $("btn-drift-shuffle")?.addEventListener("click", toggleDriftShuffle);
+    $("btn-dq-shuffle")?.addEventListener("click", toggleDriftShuffle);
     $("btn-drift-queue")?.addEventListener("click", toggleDriftQueue);
     $("btn-dock-queue")?.addEventListener("click", toggleDriftQueue);
     $("btn-dq-close")?.addEventListener("click", () => closeDriftQueue({ restoreFocus: true }));
@@ -5970,7 +6045,19 @@
       if (e.key === "v" || e.key === "V") { e.preventDefault(); if (!state.onHome) showHud(true); togglePopover("settings-modal"); return; }
       if (e.key === "f" || e.key === "F") { e.preventDefault(); toggleAppFullscreen(); return; }
       if (e.key === "b" || e.key === "B") { e.preventDefault(); state.current && toggleFavorite(state.current.id); return; }
-      if (e.key === "i" || e.key === "I") { e.preventDefault(); $("placard-drawer").classList.toggle("hidden"); showHud(true); return; }
+      if (e.key === "i" || e.key === "I") {
+        e.preventDefault();
+        const open = !$("placard-drawer").classList.toggle("hidden");
+        $("btn-toggle-info")?.classList.toggle("is-open", open);
+        $("btn-toggle-info")?.setAttribute("aria-expanded", open ? "true" : "false");
+        showHud(true);
+        return;
+      }
+      if ((e.key === "s" || e.key === "S") && state.mode === "drift" && !state.onHome && !state.atlasOpen) {
+        e.preventDefault();
+        toggleDriftShuffle();
+        return;
+      }
       if ((e.key === "q" || e.key === "Q") && state.mode === "drift" && !state.onHome && !state.atlasOpen) {
         e.preventDefault();
         toggleDriftQueue();
