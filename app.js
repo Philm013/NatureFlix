@@ -122,6 +122,7 @@
     driftConsecutiveErrors: 0,
     driftHeld: false,
     driftQueueQuery: "",
+    driftQueueEditing: false,
     driftQueueOpen: false,
     driftPreloadedId: null,
     driftPreloadingId: null,
@@ -3852,6 +3853,8 @@
     state.driftConsecutiveErrors = 0;
     state.driftHeld = false;
     state.driftQueueQuery = "";
+    state.driftQueueEditing = false;
+    syncDriftQueueEditUI();
     if ($("dq-search")) $("dq-search").value = "";
     recordDriftProgress();
     $("drift-pill").classList.remove("hidden");
@@ -4014,6 +4017,38 @@
     renderExpeditions();
     if (!$("drift-picker").classList.contains("hidden")) openDriftPicker(null, state.lastPopoverTrigger);
     showToast("Saved drift deleted");
+  }
+
+  function moveDriftQueueTo(fromIdx, toIdx) {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= state.driftQueue.length || toIdx >= state.driftQueue.length) return;
+    const curId = state.driftQueue[state.driftIdx]?.id;
+    const [item] = state.driftQueue.splice(fromIdx, 1);
+    state.driftQueue.splice(toIdx, 0, item);
+    if (curId) {
+      const ni = state.driftQueue.findIndex((s) => s.id === curId);
+      if (ni >= 0) state.driftIdx = ni;
+    }
+    if (!state.driftShuffled) state.driftOriginalQueue = [...state.driftQueue];
+    recordDriftProgress();
+    updateDriftUI();
+    renderDriftQueueList();
+  }
+
+  function syncDriftQueueEditUI() {
+    const on = !!state.driftQueueEditing;
+    $("drift-queue-panel")?.classList.toggle("is-editing", on);
+    const btn = $("btn-dq-edit");
+    if (btn) {
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.textContent = on ? "Done" : "Edit";
+    }
+  }
+
+  function toggleDriftQueueEdit() {
+    state.driftQueueEditing = !state.driftQueueEditing;
+    syncDriftQueueEditUI();
+    renderDriftQueueList();
   }
 
   function moveDriftQueueItem(idx, delta) {
@@ -4263,8 +4298,11 @@
       const offTag = isStreamRecentlyOffline(s.id) ? ` <span class="dq-offline-tag">OFFLINE?</span>` : "";
       const flg = state.flaggedStreams[s.id];
       const flgTag = flg ? ` <span class="p-flag-badge">${esc(getFlagBadgeLabel(flg))}</span>` : "";
+      const gripSvg = `<svg width="12" height="14" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="3.5" r="1.3"/><circle cx="8.5" cy="3.5" r="1.3"/><circle cx="3.5" cy="8" r="1.3"/><circle cx="8.5" cy="8" r="1.3"/><circle cx="3.5" cy="12.5" r="1.3"/><circle cx="8.5" cy="12.5" r="1.3"/></svg>`;
+      const dragEnabled = !!(state.driftQueueEditing && !q);
       return (
-        `<div class="dq-item-wrap">` +
+        `<div class="dq-item-wrap" data-dq-row="${idx}"${dragEnabled ? ` draggable="true"` : ""}>` +
+          `<span class="dq-drag-handle" title="Drag to reorder" aria-hidden="true">${gripSvg}</span>` +
           `<button class="dq-item${active ? " is-current" : ""}" data-dq-idx="${idx}" type="button">` +
             `<span class="dq-num">${num}</span>` +
             `<span class="dq-thumb">${thumb}</span>` +
@@ -4284,6 +4322,7 @@
     }).join("");
     listEl.querySelectorAll("[data-dq-idx]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        if (state.driftQueueEditing) return;
         jumpToDriftSlot(Number(btn.dataset.dqIdx));
       });
     });
@@ -4299,6 +4338,38 @@
         removeDriftQueueItem(Number(btn.dataset.dqDel));
       });
     });
+    if (state.driftQueueEditing && !q) {
+      let dragFrom = -1;
+      const clearMarks = () => listEl.querySelectorAll(".dq-item-wrap").forEach((el) => el.classList.remove("is-dragging", "drop-above", "drop-below"));
+      listEl.querySelectorAll(".dq-item-wrap").forEach((row) => {
+        row.addEventListener("dragstart", (e) => {
+          dragFrom = Number(row.dataset.dqRow);
+          row.classList.add("is-dragging");
+          try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(dragFrom)); } catch {}
+        });
+        row.addEventListener("dragend", () => { dragFrom = -1; clearMarks(); });
+        row.addEventListener("dragover", (e) => {
+          if (dragFrom < 0) return;
+          e.preventDefault();
+          const rect = row.getBoundingClientRect();
+          const before = e.clientY < rect.top + rect.height / 2;
+          listEl.querySelectorAll(".drop-above, .drop-below").forEach((el) => el.classList.remove("drop-above", "drop-below"));
+          row.classList.add(before ? "drop-above" : "drop-below");
+        });
+        row.addEventListener("drop", (e) => {
+          if (dragFrom < 0) return;
+          e.preventDefault();
+          const targetIdx = Number(row.dataset.dqRow);
+          const rect = row.getBoundingClientRect();
+          const before = e.clientY < rect.top + rect.height / 2;
+          clearMarks();
+          let dest = before ? targetIdx : targetIdx + 1;
+          if (dragFrom < dest) dest -= 1;
+          moveDriftQueueTo(dragFrom, dest);
+          dragFrom = -1;
+        });
+      });
+    }
   }
 
   function jumpToDriftSlot(idx) {
@@ -4355,6 +4426,8 @@
   function closeDriftQueue(opts = {}) {
     if (!state.driftQueueOpen) return false;
     state.driftQueueOpen = false;
+    state.driftQueueEditing = false;
+    syncDriftQueueEditUI();
     const panel = $("drift-queue-panel");
     const backdrop = $("drift-queue-backdrop");
     if (backdrop) backdrop.classList.add("hidden");
@@ -4386,6 +4459,8 @@
     state.driftShuffled = false;
     state.driftHeld = false;
     state.driftQueueQuery = "";
+    state.driftQueueEditing = false;
+    syncDriftQueueEditUI();
     state.driftIdx = 0;
     state.driftElapsed = 0;
     state.driftConsecutiveErrors = 0;
@@ -5941,6 +6016,7 @@
     $("btn-drift-shuffle")?.addEventListener("click", toggleDriftShuffle);
     $("btn-dq-shuffle")?.addEventListener("click", toggleDriftShuffle);
     $("btn-dq-save")?.addEventListener("click", saveCurrentDriftAsCustom);
+    $("btn-dq-edit")?.addEventListener("click", toggleDriftQueueEdit);
     $("btn-dq-skip-night")?.addEventListener("click", () => {
       state.prefs.driftSkipNight = !state.prefs.driftSkipNight;
       applyVisualPrefs();
