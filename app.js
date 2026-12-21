@@ -106,6 +106,7 @@
     driftQueue: [],
     driftIdx: 0,
     driftElapsed: 0,
+    driftConsecutiveErrors: 0,
     driftQueueOpen: false,
     driftPreloadedId: null,
     driftPreloadingId: null,
@@ -1351,8 +1352,46 @@
     }
   }
 
+  function closePlacardDrawer() {
+    $("placard-drawer")?.classList.add("hidden");
+    $("btn-toggle-info")?.classList.remove("is-open");
+    $("btn-toggle-info")?.setAttribute("aria-expanded", "false");
+  }
+
+  function closeDocPipIfOpen() {
+    if (!state.docPipWin || state.docPipWin.closed) return;
+    const layer = embedLayerEl();
+    const vf = $("video-frame");
+    document.getElementById("pip-placeholder")?.remove();
+    if (layer && vf && !vf.contains(layer)) vf.appendChild(layer);
+    try { state.docPipWin.close(); } catch {}
+    state.docPipWin = null;
+  }
+
+  function exitDriftToWindow(opts = {}) {
+    const wasDrift = state.mode === "drift" || !!state.driftTour || state.driftQueue.length > 0;
+    if (wasDrift && opts.saveProgress !== false && state.driftQueue.length) {
+      recordDriftProgress();
+    }
+    stopDrift();
+    if (state.mode === "drift") state.mode = "window";
+    if (opts.updateNav !== false) updateNavHighlight();
+    return wasDrift;
+  }
+
   function pausePlaybackForBrowse() {
+    state.tuneSeq++;
+    clearTimeout(state.ytAutoplayTimer);
+    state.ytSeq++;
     if (state.driftQueueOpen) closeDriftQueue();
+    if (state.mode === "drift" || state.driftTour || state.driftQueue.length) {
+      exitDriftToWindow({ updateNav: false });
+    }
+    closePlacardDrawer();
+    hideMosaicReadyPrompt();
+    if (window.XRayUI?.isOpen?.()) window.XRayUI.close();
+    window.XRayUI?.stopHlsAudio?.();
+    closeDocPipIfOpen();
     clearTimeout(state.hudTimer);
     clearTimeout(state.peekTimer);
     document.body.classList.remove("hud-hidden", "placard-peek");
@@ -1426,6 +1465,7 @@
     }
     pausePlaybackForBrowse();
     state.onHome = !!origin.fromHome;
+    updateNavHighlight();
     if (state.onHome) {
       $("welcome-portal").classList.remove("hidden");
     }
@@ -1510,6 +1550,14 @@
     const target = state.current || (lastId && state.byId.get(lastId)) || pickCuratedFeatured()[0] || state.streams[0];
     if (!target) return;
 
+    if (state.mode === "mosaic") {
+      stopMosaicWall();
+      $("mosaic-stage").classList.add("hidden");
+      document.body.classList.remove("mode-mosaic");
+      state.mode = "window";
+    } else if (state.mode === "drift" || state.driftTour || state.driftQueue.length) {
+      exitDriftToWindow({ updateNav: false });
+    }
     state.onHome = false;
     $("welcome-portal").classList.add("hidden");
 
@@ -1789,6 +1837,7 @@
             const st = ev.data;
             if (st === 1) {
               state.ytPaused = false;
+              state.driftConsecutiveErrors = 0;
               hideLoader();
               try {
                 const isMutedNow = !!state.ytPlayer.isMuted();
@@ -1804,16 +1853,20 @@
               updatePlayUI();
               updateDriftUI();
             } else if (st === 0) {
-              if (state.mode === "drift") advanceDrift(1, true);
+              if (state.mode === "drift" && !state.onHome) advanceDrift(1, true);
             }
           },
           onError: (ev) => {
-            if (seq !== state.ytSeq) return;
+            if (seq !== state.ytSeq || state.onHome || state.mode === "mosaic") return;
             hideLoader();
-            if (state.mode === "drift" && state.prefs.driftSkipOffline) {
-              showToast(`Skipping unavailable feed: ${stream.name}`);
-              advanceDrift(1);
-              return;
+            if (state.mode === "drift" && !state.onHome && state.prefs.driftSkipOffline) {
+              state.driftConsecutiveErrors = (state.driftConsecutiveErrors || 0) + 1;
+              if (state.driftQueue.length > 1 && state.driftConsecutiveErrors < state.driftQueue.length) {
+                showToast(`Skipping unavailable feed: ${stream.name}`);
+                advanceDrift(1);
+                return;
+              }
+              showToast("All stops in this drift appear offline", 3200);
             }
             showError(stream, `YouTube playback unavailable (error ${ev?.data ?? "?"}).`);
           },
@@ -1913,6 +1966,8 @@
     if (!stream) return;
     if (state.mode === "mosaic") {
       setMode("window", { skipDefaultTune: true });
+    } else if (!opts.fromDrift && (state.mode === "drift" || state.driftTour || state.driftQueue.length)) {
+      exitDriftToWindow({ updateNav: false });
     }
 
     const seq = ++state.tuneSeq;
@@ -2002,10 +2057,14 @@
         if (seq !== state.tuneSeq || completed) return;
         completed = true;
         destroySlot(targetKey, { keepElement: !!pipKey });
-        if (state.mode === "drift" && state.prefs.driftSkipOffline) {
-          showToast(`Skipping offline feed: ${stream.name}`);
-          advanceDrift(1);
-          return;
+        if (state.mode === "drift" && !state.onHome && state.prefs.driftSkipOffline) {
+          state.driftConsecutiveErrors = (state.driftConsecutiveErrors || 0) + 1;
+          if (state.driftQueue.length > 1 && state.driftConsecutiveErrors < state.driftQueue.length) {
+            showToast(`Skipping offline feed: ${stream.name}`);
+            advanceDrift(1);
+            return;
+          }
+          showToast("All stops in this drift appear offline", 3200);
         }
         showError(stream, msg);
       },
@@ -2014,6 +2073,7 @@
 
   function finishCrossfade(newKey, oldKey, seq, stream, quiet = false) {
     if (seq !== state.tuneSeq) return;
+    state.driftConsecutiveErrors = 0;
     hideLoader();
     const newEl = state.slots[newKey].el;
     const oldEl = state.slots[oldKey].el;
@@ -2035,7 +2095,7 @@
     }
 
     setTimeout(() => {
-      if (state.activeSlot === newKey && oldKey !== newKey) {
+      if (seq === state.tuneSeq && state.activeSlot === newKey && oldKey !== newKey) {
         destroySlot(oldKey);
         oldEl.classList.remove("fading-out");
       }
@@ -3162,8 +3222,14 @@
     updateNavHighlight();
 
     if (mode === "mosaic") {
+      state.tuneSeq++;
+      clearTimeout(state.ytAutoplayTimer);
+      state.ytSeq++;
       hideMosaicReadyPrompt();
-      stopDrift();
+      closePlacardDrawer();
+      if (window.XRayUI?.isOpen?.()) window.XRayUI.close();
+      window.XRayUI?.stopHlsAudio?.();
+      exitDriftToWindow({ updateNav: false });
       destroySlot("a");
       destroySlot("b");
       clearEmbed();
@@ -3190,7 +3256,7 @@
     $("mosaic-stage").classList.add("hidden");
 
     if (mode === "drift") {
-      if (!state.driftTour) {
+      if (!state.driftTour || !state.driftQueue.length) {
         const defaultTour = state.tours.find((t) => t.id === "tour.world") || state.tours[0];
         if (defaultTour) {
           startExpedition(defaultTour);
@@ -3198,16 +3264,31 @@
           startCustomDrift(state.streams.filter((s) => s.cadence === "24/7"), "Global Drift");
         }
       } else {
-        const vid = activeVideoEl();
-        if (vid && vid.paused) vid.play().catch(() => {});
+        if (isYtActive() && state.ytPlayer && state.ytReady && state.ytPaused) {
+          try { state.ytPlayer.playVideo(); state.ytPaused = false; } catch {}
+        } else {
+          const vid = activeVideoEl();
+          if (vid && vid.paused) vid.play().catch(() => {});
+        }
+        updatePlayUI();
+        updateDriftUI();
       }
       return;
     }
 
     // Window mode
-    stopDrift();
+    exitDriftToWindow({ updateNav: false });
+    updateNavHighlight();
     if (!opts.skipDefaultTune) {
       if (state.current) {
+        if (isYtActive() && state.ytPlayer && state.ytReady) {
+          if (state.ytPaused) {
+            try { state.ytPlayer.playVideo(); state.ytPaused = false; } catch {}
+            updatePlayUI();
+          }
+          showHud(true);
+          return;
+        }
         const slot = state.slots[state.activeSlot];
         if (slot && slot.streamId === state.current.id && slot.el && slot.el.paused && (slot.hls || slot.el.src)) {
           slot.el.play().catch(() => {});
@@ -3550,25 +3631,29 @@
 
   function startCustomDrift(queue, label, tourObj = null, opts = {}) {
     if (!queue.length) return;
+    const wasOnHome = !!state.onHome;
     const startIdx = Math.max(0, Math.min(queue.length - 1, opts.startIdx || 0));
     state.mode = "drift";
+    state.onHome = false;
+    $("welcome-portal").classList.add("hidden");
+    $("stage-error").classList.add("hidden");
+    hideMosaicReadyPrompt();
     document.body.classList.remove("mode-mosaic");
     stopMosaicWall();
     $("mosaic-stage").classList.add("hidden");
-    document.querySelectorAll(".mode-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.mode === "drift");
-    });
+    updateNavHighlight();
 
     state.driftTour = tourObj || { id: "custom", name: label };
     state.driftQueue = queue;
     state.driftIdx = startIdx;
     state.driftElapsed = 0;
+    state.driftConsecutiveErrors = 0;
     recordDriftProgress();
     $("drift-pill").classList.remove("hidden");
     const target = queue[startIdx];
-    const alreadyPlaying = opts.keepPlayingCurrent && state.current && state.current.id === target.id;
+    const alreadyPlaying = !wasOnHome && !!opts.keepPlayingCurrent && !!state.current && state.current.id === target.id && !isCurrentPaused();
     if (!alreadyPlaying) {
-      tuneStream(target, { skipRecent: true });
+      tuneStream(target, { skipRecent: true, fromDrift: true });
     } else {
       showHud(true);
     }
@@ -3638,7 +3723,7 @@
     state.driftIdx = idx;
     state.driftElapsed = 0;
     recordDriftProgress();
-    tuneStream(state.driftQueue[idx], { quiet: false, skipRecent: true });
+    tuneStream(state.driftQueue[idx], { quiet: false, skipRecent: true, fromDrift: true });
     updateDriftUI();
     renderDriftQueueList();
     if (isRemoteMode() || window.innerWidth < 760) {
@@ -3707,7 +3792,9 @@
   function stopDrift() {
     state.driftTour = null;
     state.driftQueue = [];
+    state.driftIdx = 0;
     state.driftElapsed = 0;
+    state.driftConsecutiveErrors = 0;
     closeDriftQueue();
     $("drift-pill").classList.add("hidden");
     syncDriftQueueButtons();
@@ -3718,7 +3805,7 @@
     state.driftIdx = (state.driftIdx + delta + state.driftQueue.length) % state.driftQueue.length;
     state.driftElapsed = 0;
     recordDriftProgress();
-    tuneStream(state.driftQueue[state.driftIdx], { quiet, skipRecent: true });
+    tuneStream(state.driftQueue[state.driftIdx], { quiet, skipRecent: true, fromDrift: true });
     updateDriftUI();
     if (!quiet && opts.focusSkip !== false && isRemoteMode() && !state.onHome && !state.atlasOpen && !document.body.classList.contains("hud-hidden")) {
       const skipBtn = $("btn-drift-skip");
@@ -3729,7 +3816,7 @@
   }
 
   function updateDriftUI() {
-    if (state.mode !== "drift" || !state.driftQueue.length) return;
+    if (state.mode !== "drift" || !state.driftQueue.length || !state.driftTour) return;
     const total = state.prefs.dwellSec;
     const rem = Math.max(0, total - state.driftElapsed);
     const pct = Math.min(1, state.driftElapsed / total);
@@ -3740,7 +3827,7 @@
     const m = Math.floor(rem / 60);
     const sec = rem % 60;
     $("drift-name").textContent = `${state.driftTour.name} (${state.driftIdx + 1}/${state.driftQueue.length})`;
-    const paused = activeVideoEl()?.paused;
+    const paused = isCurrentPaused();
     const prefix = paused ? "Paused • Next: " : "Next: ";
     $("drift-next").textContent = `${prefix}${nextS.name} in ${m}:${String(sec).padStart(2, "0")}`;
     syncDriftQueueButtons();
@@ -4685,7 +4772,7 @@
   // Navigation Helpers
   // ---------------------------------------------------------------------------
   function stepStream(delta, opts = {}) {
-    if (state.mode === "drift" && state.driftQueue.length && !state.onHome) {
+    if (state.mode === "drift" && state.driftQueue.length && !state.onHome && !state.atlasOpen) {
       advanceDrift(delta, !!opts.quiet);
       return;
     }
@@ -5084,6 +5171,7 @@
             state.ytPaused = true;
           }
           updatePlayUI();
+          updateDriftUI();
         } catch {}
         return;
       }
@@ -5912,7 +6000,7 @@
         scrollHeroTo(state.heroIdx + 1, true);
       }
     }
-    if (state.mode === "drift" && state.driftQueue.length && !state.onHome) {
+    if (state.mode === "drift" && state.driftQueue.length && !state.onHome && !state.atlasOpen) {
       if (!isCurrentPaused()) {
         state.driftElapsed++;
         if (state.driftElapsed >= state.prefs.dwellSec) {

@@ -1491,6 +1491,16 @@ window.XRayUI = (() => {
     render();
   }
 
+  function stopHlsAudio() {
+    if (window.BirdNetWeb?.isListening() && window.BirdNetWeb.getSourceKind?.() === "hls") {
+      window.BirdNetWeb.stopListening();
+      xrayState.bnStatus = "idle";
+      xrayState.bnProgress = null;
+      syncSettingsBirdnetChip();
+      if (xrayState.open) render();
+    }
+  }
+
   return {
     init,
     open,
@@ -1500,5 +1510,6 @@ window.XRayUI = (() => {
     handleBack,
     onStreamChanged,
     syncPrefs,
+    stopHlsAudio,
   };
 })();
