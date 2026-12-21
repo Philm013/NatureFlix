@@ -31,10 +31,31 @@ window.XRayUI = (() => {
     guideTaxon: "ALL",
     guideQuery: "",
     guideLimit: 48,
+    sceneLimit: 8,
     guideLoadingMore: false,
     reqSeq: 0,
     hooks: null,
   };
+
+  function normWords(str) {
+    return String(str || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]+/g, " ")
+      .split(/\s+/)
+      .filter(Boolean);
+  }
+
+  function singularize(word) {
+    if (word.length <= 3) return word;
+    if (word.endsWith("ies") && word.length > 4) return word.slice(0, -3) + "y";
+    if (word.endsWith("es") && (word.endsWith("ches") || word.endsWith("shes") || word.endsWith("xes") || word.endsWith("zes"))) {
+      return word.slice(0, -2);
+    }
+    if (word.endsWith("s") && !word.endsWith("ss") && !word.endsWith("us") && !word.endsWith("is")) {
+      return word.slice(0, -1);
+    }
+    return word;
+  }
 
   function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, (c) => (
@@ -264,6 +285,7 @@ window.XRayUI = (() => {
       xrayState.guideTaxon = "ALL";
       xrayState.guideQuery = "";
       xrayState.guideLimit = 48;
+      xrayState.sceneLimit = 8;
       xrayState.selectedSpecies = null;
     }
     xrayState.loading = true;
@@ -378,19 +400,61 @@ window.XRayUI = (() => {
     );
   }
 
+  function buildSpeciesControlsHtml(d, compact = false) {
+    const spList = (d && d.species) || [];
+    const taxaCounts = {};
+    for (const sp of spList) {
+      const t = sp.iconic_taxon || "Life";
+      taxaCounts[t] = (taxaCounts[t] || 0) + 1;
+    }
+    const taxonButtons = Object.entries(taxaCounts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, compact ? 5 : 7)
+      .map(([t, c]) => (
+        `<button class="xr-chip-btn ${xrayState.guideTaxon === t ? "active" : ""}" data-xr-taxon="${esc(t)}" type="button">${esc(taxonLabel(t))} (${c})</button>`
+      )).join("");
+    const hasGroupFilter = !!d?.taxa_filter || xrayState.guideAllTaxa;
+    return (
+      `<div class="xr-guide-controls">` +
+        `<input class="xr-search-input" id="xr-sp-search" type="search" placeholder="Search species or scientific name…" value="${esc(xrayState.guideQuery)}" autocomplete="off" />` +
+        (hasGroupFilter && !compact
+          ? `<div class="xr-scope-row">` +
+              `<button class="xr-chip-btn ${!xrayState.guideAllTaxa ? "active" : ""}" data-xr-scope="group" type="button">Cam Focus</button>` +
+              `<button class="xr-chip-btn ${xrayState.guideAllTaxa ? "active" : ""}" data-xr-scope="all" type="button">All Wildlife &amp; Plants</button>` +
+            `</div>`
+          : "") +
+        (taxonButtons
+          ? `<div class="xr-chip-row">` +
+              `<button class="xr-chip-btn ${xrayState.guideTaxon === "ALL" ? "active" : ""}" data-xr-taxon="ALL" type="button">All (${spList.length})</button>` +
+              taxonButtons +
+            `</div>`
+          : "") +
+        `<div class="xr-sp-count-line" id="xr-sp-count-line"></div>` +
+      `</div>`
+    );
+  }
+
   function renderSceneTab(d, stream) {
-    const previewSp = (d && d.species ? d.species.slice(0, 6) : []);
-    const totalSp = (d && (d.species_total || d.species?.length)) || 0;
+    const spList = (d && d.species) || [];
+    const totalSp = (d && (d.species_total || spList.length)) || 0;
+    const { countTxt, gridHtml } = renderSpeciesResultsHtml(d, true);
+    const controlsHtml = spList.length
+      ? buildSpeciesControlsHtml(d, true).replace(
+          '<div class="xr-sp-count-line" id="xr-sp-count-line"></div>',
+          `<div class="xr-sp-count-line" id="xr-sp-count-line">${esc(countTxt)}</div>`
+        )
+      : "";
     return (
       `<div class="xr-section">` +
         renderContextCards(d, stream) +
-        (previewSp.length
+        (spList.length
           ? `<div class="xr-block">` +
               `<div class="xr-block-head">` +
                 `<h4>Likely Nearby (${esc(d.month_name || "Now")})</h4>` +
                 `<button class="xr-link-btn" data-xr-tab="guide" type="button">See all ${totalSp.toLocaleString()} ›</button>` +
               `</div>` +
-              `<div class="xr-sp-grid">${previewSp.map((sp, i) => renderSpeciesRow(sp, i)).join("")}</div>` +
+              controlsHtml +
+              `<div id="xr-sp-results">${gridHtml}</div>` +
               `<div class="xr-disclaimer">Regional sightings via iNaturalist within 45 km — wildlife commonly recorded near this site.</div>` +
             `</div>`
           : (xrayState.loading
@@ -404,6 +468,7 @@ window.XRayUI = (() => {
 
   function getFilteredSpecies(spList) {
     const q = xrayState.guideQuery.trim().toLowerCase();
+    const qSing = normWords(q).map(singularize);
     const tx = xrayState.guideTaxon;
     const out = [];
     for (let i = 0; i < spList.length; i++) {
@@ -411,18 +476,21 @@ window.XRayUI = (() => {
       if (tx !== "ALL" && sp.iconic_taxon !== tx) continue;
       if (q) {
         const hay = `${sp.name || ""} ${sp.scientific_name || ""} ${taxonLabel(sp.iconic_taxon)}`.toLowerCase();
-        if (!hay.includes(q)) continue;
+        const hayTokens = normWords(hay).map(singularize);
+        const tokenHit = qSing.length > 0 && qSing.every((qt) => hay.includes(qt) || hayTokens.some((ht) => ht.includes(qt)));
+        if (!hay.includes(q) && !tokenHit) continue;
       }
       out.push({ sp, idx: i });
     }
     return out;
   }
 
-  function renderGuideResultsHtml(d) {
+  function renderSpeciesResultsHtml(d, isScene = false) {
     const spList = (d && d.species) || [];
     const totalDoc = Number(d?.species_total || spList.length || 0);
     const filtered = getFilteredSpecies(spList);
-    const shown = filtered.slice(0, xrayState.guideLimit);
+    const limit = isScene ? xrayState.sceneLimit : xrayState.guideLimit;
+    const shown = filtered.slice(0, limit);
     const localMore = filtered.length > shown.length;
     const apiMore = !!d?.species_has_more;
 
@@ -433,18 +501,35 @@ window.XRayUI = (() => {
     let footer = "";
     if (localMore) {
       const rem = filtered.length - shown.length;
-      footer += `<button class="xr-more-btn" id="xr-sp-more-local" type="button">Show ${Math.min(60, rem)} more (${rem} loaded)</button>`;
-    } else if (apiMore) {
+      if (isScene) {
+        footer += `<button class="xr-more-btn" id="xr-sp-more-scene" type="button">Show ${Math.min(12, rem)} more (${rem} remaining)</button>`;
+      } else {
+        footer += `<button class="xr-more-btn" id="xr-sp-more-local" type="button">Show ${Math.min(60, rem)} more (${rem} loaded)</button>`;
+      }
+    } else if (!isScene && apiMore) {
       const rem = Math.max(0, totalDoc - spList.length);
       footer += `<button class="xr-more-btn" id="xr-sp-more-api" type="button" ${xrayState.guideLoadingMore ? "disabled" : ""}>` +
         `${xrayState.guideLoadingMore ? "Loading more from iNaturalist…" : `Load more species (${rem.toLocaleString()} more on iNaturalist)`}` +
         `</button>`;
     }
+
+    let emptyHtml = "";
+    if (!shown.length) {
+      const q = xrayState.guideQuery.trim();
+      const extBtns = q
+        ? `<div class="xr-ext-links">` +
+            `<a class="xr-wiki-btn" href="https://www.inaturalist.org/search?q=${encodeURIComponent(q)}" target="_blank" rel="noopener noreferrer">Search iNaturalist for "${esc(q)}" ↗</a>` +
+            `<a class="xr-wiki-btn" href="https://en.wikipedia.org/w/index.php?search=${encodeURIComponent(q)}" target="_blank" rel="noopener noreferrer">Search Wikipedia ↗</a>` +
+          `</div>`
+        : "";
+      emptyHtml = `<div class="xr-hint">${xrayState.loading ? "Loading regional species…" : "No species in the loaded local checklist match this filter."}${extBtns}</div>`;
+    }
+
     return {
       countTxt,
       gridHtml: shown.length
         ? `<div class="xr-sp-grid">${shown.map((e) => renderSpeciesRow(e.sp, e.idx)).join("")}</div>${footer}`
-        : `<div class="xr-hint">${xrayState.loading ? "Loading regional species…" : "No species match this filter."}</div>`,
+        : emptyHtml,
     };
   }
 
@@ -456,18 +541,22 @@ window.XRayUI = (() => {
         render();
       };
     });
+    container.querySelector("#xr-sp-more-scene")?.addEventListener("click", () => {
+      xrayState.sceneLimit += 12;
+      refreshSpeciesGridOnly();
+    });
     container.querySelector("#xr-sp-more-local")?.addEventListener("click", () => {
       xrayState.guideLimit += 60;
-      refreshGuideGridOnly();
+      refreshSpeciesGridOnly();
     });
     container.querySelector("#xr-sp-more-api")?.addEventListener("click", loadMoreSpeciesFromApi);
   }
 
-  function refreshGuideGridOnly() {
+  function refreshSpeciesGridOnly() {
     const resEl = document.getElementById("xr-sp-results");
     const cntEl = document.getElementById("xr-sp-count-line");
     if (!resEl || !xrayState.data) return;
-    const { countTxt, gridHtml } = renderGuideResultsHtml(xrayState.data);
+    const { countTxt, gridHtml } = renderSpeciesResultsHtml(xrayState.data, xrayState.tab === "scene");
     if (cntEl) cntEl.textContent = countTxt;
     resEl.innerHTML = gridHtml;
     bindGuideGridEvents(resEl);
@@ -497,39 +586,16 @@ window.XRayUI = (() => {
         `</div>`
       );
     }
-    const taxaCounts = {};
-    for (const sp of spList) {
-      const t = sp.iconic_taxon || "Life";
-      taxaCounts[t] = (taxaCounts[t] || 0) + 1;
-    }
-    const taxonButtons = Object.entries(taxaCounts)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 7)
-      .map(([t, c]) => (
-        `<button class="xr-chip-btn ${xrayState.guideTaxon === t ? "active" : ""}" data-xr-taxon="${esc(t)}" type="button">${esc(taxonLabel(t))} (${c})</button>`
-      )).join("");
     const totalDoc = Number(d?.species_total || spList.length || 0);
-    const { countTxt, gridHtml } = renderGuideResultsHtml(d);
-    const hasGroupFilter = !!d?.taxa_filter || xrayState.guideAllTaxa;
+    const { countTxt, gridHtml } = renderSpeciesResultsHtml(d, false);
+    const controlsHtml = buildSpeciesControlsHtml(d, false).replace(
+      '<div class="xr-sp-count-line" id="xr-sp-count-line"></div>',
+      `<div class="xr-sp-count-line" id="xr-sp-count-line">${esc(countTxt)}</div>`
+    );
     return (
       `<div class="xr-section">` +
         `<div class="xr-banner likely"><strong>${totalDoc.toLocaleString()}</strong> documented species within 45 km in <strong>${esc(d?.month_name || "this month")}</strong> (iNaturalist).</div>` +
-        `<div class="xr-guide-controls">` +
-          `<input class="xr-search-input" id="xr-sp-search" type="search" placeholder="Search species or scientific name…" value="${esc(xrayState.guideQuery)}" autocomplete="off" />` +
-          (hasGroupFilter
-            ? `<div class="xr-scope-row">` +
-                `<button class="xr-chip-btn ${!xrayState.guideAllTaxa ? "active" : ""}" data-xr-scope="group" type="button">Cam Focus</button>` +
-                `<button class="xr-chip-btn ${xrayState.guideAllTaxa ? "active" : ""}" data-xr-scope="all" type="button">All Wildlife &amp; Plants</button>` +
-              `</div>`
-            : "") +
-          (taxonButtons
-            ? `<div class="xr-chip-row">` +
-                `<button class="xr-chip-btn ${xrayState.guideTaxon === "ALL" ? "active" : ""}" data-xr-taxon="ALL" type="button">All (${spList.length})</button>` +
-                taxonButtons +
-              `</div>`
-            : "") +
-          `<div class="xr-sp-count-line" id="xr-sp-count-line">${esc(countTxt)}</div>` +
-        `</div>` +
+        controlsHtml +
         `<div id="xr-sp-results">${gridHtml}</div>` +
       `</div>`
     );
@@ -625,12 +691,14 @@ window.XRayUI = (() => {
     panel.querySelector("#xr-sp-search")?.addEventListener("input", (e) => {
       xrayState.guideQuery = e.target.value || "";
       xrayState.guideLimit = 48;
-      refreshGuideGridOnly();
+      xrayState.sceneLimit = 8;
+      refreshSpeciesGridOnly();
     });
     panel.querySelectorAll("[data-xr-taxon]").forEach((b) => {
       b.onclick = () => {
         xrayState.guideTaxon = b.dataset.xrTaxon;
         xrayState.guideLimit = 48;
+        xrayState.sceneLimit = 8;
         render();
       };
     });

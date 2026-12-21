@@ -4690,6 +4690,7 @@ body.is-tv-app .mb-pick-grid::-webkit-scrollbar {
   border-color: rgba(56, 189, 248, 0.3);
   color: #bae6fd;
 }
+.xr-ext-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .xr-sp-card {
   display: flex;
   flex-direction: column;
