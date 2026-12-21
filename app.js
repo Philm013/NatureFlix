@@ -901,6 +901,76 @@
     if (state.heroIdx >= list.length) state.heroIdx = 0;
   }
 
+  const heroResolvedSrc = new Map();
+
+  function getYouTubeIdForThumb(s) {
+    if (s?.video_id && /^[a-zA-Z0-9_-]{11}$/.test(s.video_id)) return s.video_id;
+    const m = String(s?.logo || "").match(/i\.ytimg\.com\/vi(?:_webp)?\/([a-zA-Z0-9_-]{11})\//i);
+    return m ? m[1] : "";
+  }
+
+  function getHeroImgCandidates(s) {
+    const out = [];
+    const push = (u) => { if (u && !out.includes(u)) out.push(u); };
+    const vid = getYouTubeIdForThumb(s);
+    const cached = vid ? heroResolvedSrc.get(vid) : "";
+    if (cached) push(cached);
+    const isDefaultYt = /i\.ytimg\.com\/vi(?:_webp)?\/[a-zA-Z0-9_-]{11}\/(?:maxresdefault|sddefault|hqdefault|mqdefault|default|hq720)(?:_live)?\.jpg/i.test(s?.logo || "");
+    if (s?.logo && !isDefaultYt) push(s.logo);
+    if (vid) {
+      push(`https://i.ytimg.com/vi/${vid}/maxresdefault.jpg`);
+      push(`https://i.ytimg.com/vi/${vid}/sddefault.jpg`);
+      if (s?.logo && isDefaultYt) push(s.logo);
+      push(`https://i.ytimg.com/vi/${vid}/hqdefault.jpg`);
+    } else if (s?.logo) {
+      push(s.logo);
+    }
+    return out;
+  }
+
+  function bindHeroImgFallbacks(rail, picks) {
+    rail.querySelectorAll(".hero-bg[data-hero-slide]").forEach((img) => {
+      const idx = Number(img.dataset.heroSlide);
+      const s = picks[idx];
+      if (!s) return;
+      const vid = getYouTubeIdForThumb(s);
+      const cands = getHeroImgCandidates(s);
+      if (!cands.length) { img.remove(); return; }
+      let ci = Math.max(0, cands.indexOf(img.getAttribute("src") || cands[0]));
+
+      const advance = () => {
+        ci += 1;
+        if (ci < cands.length) {
+          img.classList.remove("loaded", "is-yt-43");
+          img.src = cands[ci];
+        } else {
+          img.remove();
+        }
+      };
+
+      const onLoad = () => {
+        const curSrc = img.currentSrc || img.getAttribute("src") || "";
+        const isYtThumb = /i\.ytimg\.com\/vi/i.test(curSrc);
+        if (isYtThumb && img.naturalWidth > 0 && img.naturalWidth <= 200 && ci + 1 < cands.length) {
+          advance();
+          return;
+        }
+        if (vid && curSrc) heroResolvedSrc.set(vid, curSrc);
+        const isYt43 = /i\.ytimg\.com\/vi(?:_webp)?\/[^/]+\/(?:sd|hq)default(?:_live)?\.jpg/i.test(curSrc) &&
+          img.naturalHeight > 0 && (img.naturalWidth / img.naturalHeight) < 1.5;
+        img.classList.toggle("is-yt-43", isYt43);
+        img.classList.add("loaded");
+      };
+
+      img.addEventListener("load", onLoad);
+      img.addEventListener("error", advance);
+      if (img.complete) {
+        if (img.naturalWidth > 0) onLoad();
+        else advance();
+      }
+    });
+  }
+
   function renderHomeHero(initialIdx = 0) {
     if (!state.heroPicks.length) rebuildHeroPicks();
     const picks = state.heroPicks;
@@ -918,9 +988,10 @@
       const isFav = state.favorites.has(s.id);
       const ed = s.editorial || {};
       const subTxt = ed.commentary || s.description || `${s.location || s.group} live stream`;
+      const heroSrc = getHeroImgCandidates(s)[0] || "";
       return (
         `<article class="hero-slide ${idx === state.heroIdx ? "is-active" : ""}" data-slide-idx="${idx}" style="--slide-col:${col}">` +
-          (s.logo ? `<img class="hero-bg" src="${esc(s.logo)}" alt="" loading="${idx === 0 ? "eager" : "lazy"}" onload="this.classList.add('loaded')" onerror="this.remove()" />` : "") +
+          (heroSrc ? `<img class="hero-bg" data-hero-slide="${idx}" src="${esc(heroSrc)}" alt="" loading="${idx === 0 ? "eager" : "lazy"}" fetchpriority="${idx === 0 ? "high" : "auto"}" decoding="${idx === 0 ? "auto" : "async"}" />` : "") +
           `<div class="hero-scrim" aria-hidden="true"></div>` +
           `<div class="hero-content">` +
             `<div class="hero-kicker">` +
@@ -952,6 +1023,8 @@
         `</article>`
       );
     }).join("");
+
+    bindHeroImgFallbacks(rail, picks);
 
     dots.innerHTML = picks.map((_, i) => (
       `<button class="hero-dot ${i === state.heroIdx ? "active" : ""}" data-hero-dot="${i}" aria-label="Spotlight ${i + 1}"><i></i></button>`
