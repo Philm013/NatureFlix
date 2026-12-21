@@ -1,4 +1,4 @@
-/* NatureFlix (Nat-Flix) — Pure Browser Scene X-Ray (Beta) */
+/* NatureFlix (Nat-Flix) — Pure Browser Scene X-Ray (Beta) + Opt-In BirdNET+ V3.0 */
 window.XRayUI = (() => {
   "use strict";
 
@@ -19,6 +19,11 @@ window.XRayUI = (() => {
     95: "Thunderstorm", 96: "Thunderstorm & Hail", 99: "Severe Thunderstorm",
   };
 
+  const GENERIC_PRED_TERMS = new Set([
+    "animal", "wildlife", "object", "scene", "human", "person",
+    "vehicle", "blank", "mammal", "reptile", "amphibian", "fish", "unknown", "sound",
+  ]);
+
   const xrayState = {
     open: false,
     tab: "scene", // scene | guide | sources
@@ -27,14 +32,29 @@ window.XRayUI = (() => {
     loading: false,
     error: "",
     selectedSpecies: null,
+    detailPhotoIdx: 0,
+    taxonDetailCache: new Map(),
     guideAllTaxa: false,
     guideTaxon: "ALL",
     guideQuery: "",
+    guideMatchedOnly: false,
     guideLimit: 48,
     sceneLimit: 8,
     guideLoadingMore: false,
+    jumpTargets: [],
     reqSeq: 0,
     hooks: null,
+    // BirdNET+ V3.0 in-browser state
+    bnSource: "auto", // auto | hls | tab | mic
+    bnStatus: "idle", // idle | loading | prompt | listening | error
+    bnStatusText: "",
+    bnError: "",
+    bnProgress: null, // { phase, file, loadedBytes, totalBytes, cached }
+    bnLevel: { rmsDb: -90, pct: 0, fillPct: 0 },
+    bnResult: null,
+    bnCached: false,
+    bnCacheChecked: false,
+    bnMatchSig: "",
   };
 
   function normWords(str) {
@@ -63,6 +83,16 @@ window.XRayUI = (() => {
     ));
   }
 
+  function stripHtml(html) {
+    if (!html) return "";
+    try {
+      const doc = new DOMParser().parseFromString(String(html), "text/html");
+      return (doc.body.textContent || "").replace(/\s+/g, " ").trim();
+    } catch {
+      return String(html).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    }
+  }
+
   function relTime(unixSec) {
     if (!unixSec) return "";
     const diff = Math.max(0, Math.floor(Date.now() / 1000) - Number(unixSec));
@@ -70,6 +100,10 @@ window.XRayUI = (() => {
     if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
     if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
     return `${Math.floor(diff / 86400)}d ago`;
+  }
+
+  function fmtMb(bytes) {
+    return `${(Number(bytes || 0) / 1048576).toFixed(1)} MB`;
   }
 
   function taxonLabel(taxon) {
@@ -98,6 +132,499 @@ window.XRayUI = (() => {
 
   function isEnabled() {
     return !!(xrayState.hooks && xrayState.hooks.isEnabled());
+  }
+
+  function isHlsActive() {
+    return !!(xrayState.hooks && xrayState.hooks.isHlsActive && xrayState.hooks.isHlsActive());
+  }
+
+  function getActiveBnSource() {
+    const hasTab = !!navigator.mediaDevices?.getDisplayMedia;
+    const hlsOk = isHlsActive();
+    if (xrayState.bnSource === "hls" && hlsOk) return "hls";
+    if (xrayState.bnSource === "tab" && hasTab) return "tab";
+    if (xrayState.bnSource === "mic") return "mic";
+    if (hlsOk) return "hls";
+    if (hasTab) return "tab";
+    return "mic";
+  }
+
+  function collectActivePredictions() {
+    const out = [];
+    const seen = new Set();
+    for (const det of xrayState.bnResult?.detections || []) {
+      if (!det || det.isSound) continue;
+      const label = String(det.label || "").trim();
+      const sci = String(det.scientific_name || "").trim();
+      const iconic = String(det.iconic_taxon || det.className || "").trim();
+      if (!label && !sci) continue;
+      if (!sci && GENERIC_PRED_TERMS.has(label.toLowerCase())) continue;
+      const key = `${sci.toLowerCase()}|${label.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ label, scientific_name: sci, taxon_id: null, category: iconic === "Aves" ? "bird" : "wildlife", iconic_taxon: iconic });
+    }
+    return out;
+  }
+
+  function scoreSpeciesMatch(sp, pred) {
+    if (!sp || !pred) return null;
+    if (pred.taxon_id && sp.taxon_id && Number(pred.taxon_id) === Number(sp.taxon_id)) {
+      return { score: 100, label: pred.label || sp.name, reason: "Exact Match" };
+    }
+    const spSci = String(sp.scientific_name || "").trim().toLowerCase();
+    const prSci = String(pred.scientific_name || "").trim().toLowerCase();
+    if (spSci && prSci && spSci === prSci) {
+      return { score: 95, label: pred.label || sp.name, reason: "Heard Live" };
+    }
+    const spName = String(sp.name || "").trim().toLowerCase();
+    const prName = String(pred.label || "").trim().toLowerCase();
+    if (spName && prName && spName === prName) {
+      return { score: 88, label: pred.label, reason: "Heard Live" };
+    }
+    if (spSci && prSci) {
+      const spGen = spSci.split(/\s+/)[0];
+      const prGen = prSci.split(/\s+/)[0];
+      if (spGen.length >= 3 && spGen === prGen) {
+        return { score: 74, label: pred.label || prSci, reason: "Related Genus" };
+      }
+    }
+    if (prName && !GENERIC_PRED_TERMS.has(prName) && prName !== "bird" && prName !== "birds") {
+      const prTokens = normWords(prName).map(singularize).filter((w) => w.length >= 4 && !GENERIC_PRED_TERMS.has(w) && w !== "bird");
+      const spTokens = new Set(normWords(`${spName} ${spSci}`).map(singularize));
+      if (prTokens.length && prTokens.some((t) => spTokens.has(t))) {
+        return { score: 62, label: pred.label, reason: "Similar" };
+      }
+    }
+    return null;
+  }
+
+  function bestSpeciesMatch(sp, preds) {
+    let best = null;
+    for (const p of preds) {
+      const m = scoreSpeciesMatch(sp, p);
+      if (m && (!best || m.score > best.score)) best = m;
+    }
+    return best;
+  }
+
+  function registerJumpTarget(item) {
+    const idx = xrayState.jumpTargets.length;
+    xrayState.jumpTargets.push({
+      label: String(item.label || "").trim(),
+      scientific_name: String(item.scientific_name || "").trim(),
+      taxon_id: item.taxon_id ? Number(item.taxon_id) : null,
+      category: String(item.category || (item.className === "Aves" ? "bird" : "")).toLowerCase(),
+      iconic_taxon: String(item.iconic_taxon || item.className || "").trim(),
+    });
+    return idx;
+  }
+
+  function jumpToPrediction(pred) {
+    const d = xrayState.data;
+    const spList = (d && d.species) || [];
+    if (!pred) return;
+    let best = null;
+    let bestIdx = -1;
+    for (let i = 0; i < spList.length; i++) {
+      const m = scoreSpeciesMatch(spList[i], pred);
+      if (m && (!best || m.score > best.score || (m.score === best.score && (spList[i].count || 0) > (spList[bestIdx].count || 0)))) {
+        best = m;
+        bestIdx = i;
+      }
+    }
+    xrayState.tab = "guide";
+    xrayState.guideLimit = 48;
+    if (best && best.score >= 85 && bestIdx >= 0) {
+      xrayState.selectedSpecies = bestIdx;
+      xrayState.detailPhotoIdx = 0;
+      loadTaxonDetail(spList[bestIdx]);
+      render();
+      return;
+    }
+    xrayState.selectedSpecies = null;
+    xrayState.guideMatchedOnly = false;
+    if (best && best.score >= 62) {
+      xrayState.guideTaxon = "ALL";
+      const tokens = normWords(pred.label).map(singularize).filter((w) => w.length >= 4 && !GENERIC_PRED_TERMS.has(w) && w !== "bird");
+      const gen = (pred.scientific_name || "").split(/\s+/)[0];
+      xrayState.guideQuery = best.score === 74 && gen ? gen : (tokens[tokens.length - 1] || pred.label);
+    } else {
+      xrayState.guideTaxon = "ALL";
+      xrayState.guideQuery = pred.label || pred.scientific_name || "";
+      if (!best) xrayState.hooks?.showToast?.(`No local checklist match for ${pred.label || "detection"}`);
+    }
+    render();
+  }
+
+  function getDetailPhotos(sp, detail) {
+    const out = [];
+    const seen = new Set();
+    const push = (url, attr) => {
+      const u = String(url || "").trim();
+      if (!u || seen.has(u)) return;
+      seen.add(u);
+      out.push({ url: u, attribution: String(attr || "").trim() });
+    };
+    for (const tp of detail?.photos || []) push(tp.url, tp.attribution);
+    if (sp?.photo) push(sp.photo, "");
+    return out.slice(0, 6);
+  }
+
+  async function loadTaxonDetail(sp) {
+    const tid = Number(sp?.taxon_id || 0);
+    if (!tid) return;
+    const prev = xrayState.taxonDetailCache.get(tid);
+    if (prev && (prev.loading || prev.detail)) return;
+    xrayState.taxonDetailCache.set(tid, { loading: true, error: "", detail: null, obs: [] });
+
+    const stream = curStream();
+    const geo = stream?.geo || xrayState.data?.geo || { lat: 20, lon: 0, orbit: false };
+    const fetchTaxa = fetch(`https://api.inaturalist.org/v1/taxa/${encodeURIComponent(tid)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    const fetchObs = (!geo.orbit && Number.isFinite(Number(geo.lat)) && Number.isFinite(Number(geo.lon)))
+      ? fetch(`https://api.inaturalist.org/v1/observations?taxon_id=${encodeURIComponent(tid)}&lat=${Number(geo.lat).toFixed(2)}&lng=${Number(geo.lon).toFixed(2)}&radius=45&per_page=4&order_by=observed_on&verifiable=true`)
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null)
+      : Promise.resolve(null);
+
+    const [taxaJson, obsJson] = await Promise.all([fetchTaxa, fetchObs]);
+    const tx = taxaJson?.results?.[0] || null;
+    let detail = null;
+    if (tx) {
+      const photos = (tx.taxon_photos || [])
+        .map((tp) => tp?.photo)
+        .filter((p) => p && (p.medium_url || p.url))
+        .slice(0, 6)
+        .map((p) => ({
+          url: p.medium_url || p.url,
+          attribution: p.attribution || "",
+        }));
+      const desiredRanks = new Set(["class", "order", "family", "genus"]);
+      const ancList = (tx.ancestors || []).filter((a) => desiredRanks.has(a.rank));
+      const crumbParts = (ancList.length ? ancList : (tx.ancestors || []).slice(-4))
+        .map((a) => a.preferred_common_name || a.name)
+        .filter(Boolean);
+      const statuses = Array.isArray(tx.conservation_statuses) ? tx.conservation_statuses : [];
+      const cs = statuses.find((s) => !s.place && /iucn/i.test(s.authority || ""))
+        || statuses.find((s) => !s.place)
+        || statuses[0]
+        || tx.conservation_status
+        || null;
+      detail = {
+        photos,
+        summary: stripHtml(tx.wikipedia_summary || ""),
+        wikipedia_url: tx.wikipedia_url || "",
+        observations_count: Number(tx.observations_count || 0),
+        breadcrumb: crumbParts,
+        extinct: !!tx.extinct,
+        conservation: cs ? {
+          status: cs.status_name || cs.status || "",
+          code: String(cs.status || "").toUpperCase(),
+          authority: cs.authority || "",
+          place: cs.place?.display_name || "",
+        } : null,
+      };
+    }
+    const obs = (obsJson?.results || []).slice(0, 4).map((o) => {
+      const rawUrl = o.photos?.[0]?.url || "";
+      const thumb = rawUrl ? rawUrl.replace("/square.", "/small.") : "";
+      return {
+        id: o.id,
+        date: o.observed_on || (o.time_observed_at ? String(o.time_observed_at).slice(0, 10) : ""),
+        place: o.place_guess || "",
+        user: o.user?.login || "",
+        thumb,
+        url: o.id ? `https://www.inaturalist.org/observations/${encodeURIComponent(o.id)}` : "",
+      };
+    });
+    xrayState.taxonDetailCache.set(tid, {
+      loading: false,
+      error: detail ? "" : "Extra iNaturalist details unavailable right now.",
+      detail,
+      obs,
+    });
+    const curSp = xrayState.selectedSpecies !== null ? xrayState.data?.species?.[xrayState.selectedSpecies] : null;
+    if (xrayState.open && xrayState.tab === "guide" && Number(curSp?.taxon_id || 0) === tid) {
+      render();
+    }
+  }
+
+  function syncSettingsBirdnetChip() {
+    const chip = document.getElementById("beta-chip-birdnet");
+    if (!chip) return;
+    if (xrayState.bnStatus === "listening") {
+      chip.className = "beta-cap-chip ok";
+      chip.textContent = "BirdNET+ V3.0 Listening";
+    } else if (xrayState.bnCached) {
+      chip.className = "beta-cap-chip ok";
+      chip.textContent = "BirdNET+ V3.0 Cached";
+    } else {
+      chip.className = "beta-cap-chip muted";
+      chip.textContent = "BirdNET+ V3.0 (Opt-In)";
+    }
+  }
+
+  async function refreshBirdnetCacheStatus() {
+    if (!window.BirdNetWeb) return;
+    const st = await window.BirdNetWeb.getCacheStatus();
+    xrayState.bnCached = !!st.cached;
+    xrayState.bnCacheChecked = true;
+    syncSettingsBirdnetChip();
+    if (xrayState.open && (xrayState.tab === "scene" || xrayState.tab === "sources")) {
+      const btn = document.getElementById("xr-bn-toggle");
+      if (btn && xrayState.bnStatus === "idle") {
+        btn.textContent = xrayState.bnCached ? "Start Listening" : "Download & Listen (~78 MB)";
+      }
+      const badge = document.getElementById("xr-bn-cache-pill");
+      if (badge && xrayState.bnStatus === "idle") {
+        badge.className = `xr-pill-tag ${xrayState.bnCached ? "ok" : "opt"}`;
+        badge.textContent = xrayState.bnCached ? "Cached" : "On-Demand";
+      }
+    }
+  }
+
+  function updateBirdnetLiveDom() {
+    const progWrap = document.getElementById("xr-bn-progress-wrap");
+    const progBar = document.getElementById("xr-bn-progress-bar");
+    const progTxt = document.getElementById("xr-bn-progress-txt");
+    if (progWrap && progBar && progTxt) {
+      const p = xrayState.bnProgress;
+      const show = !!p && (xrayState.bnStatus === "loading" || p.phase === "downloading" || p.phase === "compiling" || p.phase === "runtime");
+      progWrap.classList.toggle("hidden", !show);
+      if (show) {
+        const pct = p.totalBytes ? Math.min(100, Math.round((p.loadedBytes / p.totalBytes) * 100)) : 0;
+        progBar.style.width = `${p.phase === "compiling" || p.phase === "runtime" ? 100 : pct}%`;
+        progTxt.textContent = p.phase === "downloading"
+          ? `Downloading ${p.file}… ${fmtMb(p.loadedBytes)} / ${fmtMb(p.totalBytes)} (${pct}%)`
+          : p.phase === "compiling"
+            ? "Initializing BirdNET+ V3.0 WASM…"
+            : p.phase === "runtime"
+              ? "Loading ONNX Runtime Web…"
+              : `Loading cached ${p.file}…`;
+      }
+    }
+    const meterFill = document.getElementById("xr-bn-meter-fill");
+    const meterDb = document.getElementById("xr-bn-meter-db");
+    const bufLbl = document.getElementById("xr-bn-buf-lbl");
+    if (meterFill) meterFill.style.width = `${xrayState.bnLevel.pct || 0}%`;
+    if (meterDb) meterDb.textContent = xrayState.bnLevel.rmsDb > -89 ? `${xrayState.bnLevel.rmsDb} dB` : "—";
+    if (bufLbl) {
+      bufLbl.textContent = xrayState.bnStatus === "listening"
+        ? (xrayState.bnLevel.fillPct < 100 ? `Buffering 3s window (${xrayState.bnLevel.fillPct}%)` : "Analyzing live 3s windows")
+        : (xrayState.bnStatusText || "Ready");
+    }
+  }
+
+  function renderBirdnetDetsHtml() {
+    const res = xrayState.bnResult;
+    if (!res) return "";
+    const dets = res.detections || [];
+    if (!dets.length) {
+      return `<div class="xr-hint">No bird/wildlife calls crossed the threshold in the latest 3s window (${(res.elapsedMs / 1000).toFixed(1)}s inference${res.geoActive ? " • geo-filtered" : ""}).</div>`;
+    }
+    return (
+      `<div class="xr-det-list">` +
+      dets.map((d) => {
+        const pct = Math.round((d.confidence || 0) * 100);
+        const geoPct = d.geoScore !== null && d.geoScore !== undefined ? `${Math.round(d.geoScore * 100)}% local` : "";
+        const meta = [d.className && d.className !== "Aves" ? taxonLabel(d.className) : "Bird", geoPct, d.isSound ? "Ambient" : ""].filter(Boolean).join(" • ");
+        if (d.isSound) {
+          return (
+            `<div class="xr-det-item">` +
+              `<div class="xr-det-main"><strong>${esc(d.label)}</strong><small>${esc(meta)}</small></div>` +
+              `<div class="xr-det-meta"><span class="xr-conf">${pct}%</span><span class="xr-source-tag likely">Audio</span></div>` +
+            `</div>`
+          );
+        }
+        const jIdx = registerJumpTarget(d);
+        return (
+          `<div class="xr-det-item confirmed is-link">` +
+            `<div class="xr-det-main">` +
+              `<button class="xr-det-jump-btn" data-xr-jump="${jIdx}" type="button">` +
+                `<strong>${esc(d.label)}</strong><span class="xr-jump-cue">Guide ›</span>` +
+              `</button>` +
+              (d.scientific_name ? `<em>${esc(d.scientific_name)}</em>` : "") +
+              `<small>${esc(meta)}</small>` +
+            `</div>` +
+            `<div class="xr-det-meta"><span class="xr-conf">${pct}%</span><span class="xr-source-tag confirmed">V3.0</span></div>` +
+          `</div>`
+        );
+      }).join("") +
+      `</div>` +
+      `<div class="xr-disclaimer">BirdNET+ V3.0 ran on-device in ${(res.elapsedMs / 1000).toFixed(1)}s${res.geoActive ? " with Geomodel V4.0 regional filter" : ""} • ${relTime(res.ts)}.</div>`
+    );
+  }
+
+  function renderBirdnetCard() {
+    if (!window.BirdNetWeb) return "";
+    const activeSrc = getActiveBnSource();
+    const hlsOk = isHlsActive();
+    const hasTab = !!navigator.mediaDevices?.getDisplayMedia;
+    const isListening = xrayState.bnStatus === "listening";
+    const isBusy = xrayState.bnStatus === "loading" || xrayState.bnStatus === "prompt";
+    const statusCls = isListening ? "ok" : (xrayState.bnCached ? "ok" : "opt");
+    const statusLbl = isListening ? "Live" : (isBusy ? "Starting" : (xrayState.bnCached ? "Cached" : "On-Demand"));
+    const srcHint = activeSrc === "hls"
+      ? "Direct CORS HLS stream — audio tapped straight from the player."
+      : activeSrc === "tab"
+        ? "Desktop Chrome/Edge: select this browser tab & check 'Share tab audio' to analyze YouTube/Twitch streams."
+        : "Uses your device microphone (good near speakers or outdoors).";
+    const btnLbl = isListening
+      ? "Stop Listening"
+      : isBusy
+        ? (xrayState.bnStatus === "prompt" ? "Waiting for permission…" : "Loading BirdNET+…")
+        : (xrayState.bnCached ? "Start Listening" : "Download & Listen (~78 MB)");
+    const showProg = !!xrayState.bnProgress && (xrayState.bnStatus === "loading");
+    const pct = xrayState.bnProgress?.totalBytes
+      ? Math.min(100, Math.round((xrayState.bnProgress.loadedBytes / xrayState.bnProgress.totalBytes) * 100))
+      : 0;
+
+    return (
+      `<div class="xr-bn-card">` +
+        `<div class="xr-snap-head">` +
+          `<span class="xr-tool-badge ${isListening ? "tool-ok" : "tool-info"}">BirdNET+ V3.0 Audio ID</span>` +
+          `<span class="xr-pill-tag ${statusCls}" id="xr-bn-cache-pill">${esc(statusLbl)}</span>` +
+        `</div>` +
+        `<div class="xr-bn-sources" role="group" aria-label="Audio Source">` +
+          `<button class="xr-bn-src-btn${activeSrc === "hls" ? " active" : ""}" data-xr-bn-src="hls" type="button" ${hlsOk ? "" : `disabled title="Direct HLS stream required — use Tab Audio for YouTube/Twitch"`}>HLS</button>` +
+          `<button class="xr-bn-src-btn${activeSrc === "tab" ? " active" : ""}" data-xr-bn-src="tab" type="button" ${hasTab ? "" : `disabled title="Desktop Chrome/Edge required for Tab Audio"`}>Tab Audio</button>` +
+          `<button class="xr-bn-src-btn${activeSrc === "mic" ? " active" : ""}" data-xr-bn-src="mic" type="button">Mic</button>` +
+        `</div>` +
+        `<div class="xr-bn-hint">${esc(srcHint)}</div>` +
+        `<button class="xr-bn-run-btn${isListening ? " is-live" : ""}" id="xr-bn-toggle" type="button" ${isBusy ? "disabled" : ""}>${esc(btnLbl)}</button>` +
+        `<div class="xr-bn-progress${showProg ? "" : " hidden"}" id="xr-bn-progress-wrap">` +
+          `<div class="xr-meter-track"><i id="xr-bn-progress-bar" style="width:${pct}%"></i></div>` +
+          `<small id="xr-bn-progress-txt">${showProg ? `Downloading ${esc(xrayState.bnProgress.file)}… ${fmtMb(xrayState.bnProgress.loadedBytes)} / ${fmtMb(xrayState.bnProgress.totalBytes)}` : ""}</small>` +
+        `</div>` +
+        (xrayState.bnError ? `<div class="xr-callout err">${esc(xrayState.bnError)}</div>` : "") +
+        ((isListening || xrayState.bnResult)
+          ? `<div class="xr-audio-meter">` +
+              `<div class="xr-meter-row"><span id="xr-bn-buf-lbl">${isListening ? (xrayState.bnLevel.fillPct < 100 ? `Buffering 3s window (${xrayState.bnLevel.fillPct}%)` : "Analyzing live 3s windows") : "Last scan"}</span><strong id="xr-bn-meter-db">${xrayState.bnLevel.rmsDb > -89 ? `${xrayState.bnLevel.rmsDb} dB` : "—"}</strong></div>` +
+              `<div class="xr-meter-track"><i id="xr-bn-meter-fill" style="width:${xrayState.bnLevel.pct || 0}%"></i></div>` +
+            `</div>`
+          : "") +
+        `<div id="xr-bn-dets">${renderBirdnetDetsHtml()}</div>` +
+        (!xrayState.bnCached && !isListening
+          ? `<div class="xr-disclaimer">Opt-in: downloads public BirdBox-Live ONNX models once (~78 MB) into browser cache. Nothing is sent to any backend.</div>`
+          : "") +
+      `</div>`
+    );
+  }
+
+  async function toggleBirdnetListening() {
+    if (!window.BirdNetWeb) return;
+    if (window.BirdNetWeb.isListening()) {
+      window.BirdNetWeb.stopListening();
+      xrayState.bnStatus = "idle";
+      xrayState.bnProgress = null;
+      syncSettingsBirdnetChip();
+      render();
+      return;
+    }
+    const stream = curStream();
+    const source = getActiveBnSource();
+    const videoEl = source === "hls" ? xrayState.hooks?.getActiveVideoEl?.() : null;
+    const geo = stream?.geo || {};
+    const skipGeo = !!geo.orbit || stream?.group === "Zoos & Sanctuaries";
+    xrayState.bnError = "";
+    xrayState.bnStatus = "loading";
+    xrayState.bnStatusText = "Starting…";
+    render();
+    try {
+      await window.BirdNetWeb.startListening({
+        source,
+        videoEl,
+        lat: geo.lat,
+        lon: geo.lon,
+        skipGeo,
+        threshold: 0.30,
+        onStatus: (st) => {
+          xrayState.bnStatus = st.state === "idle" ? "idle" : st.state;
+          xrayState.bnStatusText = st.label || "";
+          if (st.state === "listening") xrayState.bnCached = true;
+          syncSettingsBirdnetChip();
+          if (xrayState.open && xrayState.tab === "scene") render();
+        },
+        onProgress: (p) => {
+          xrayState.bnProgress = p;
+          if (p.phase === "ready") {
+            xrayState.bnCached = true;
+            syncSettingsBirdnetChip();
+          }
+          updateBirdnetLiveDom();
+        },
+        onLevel: (lv) => {
+          xrayState.bnLevel = lv;
+          updateBirdnetLiveDom();
+        },
+        onDetections: (res) => {
+          xrayState.bnResult = res;
+          const sig = (res.detections || []).filter((d) => !d.isSound).map((d) => d.scientific_name || d.label).join("|");
+          const sigChanged = sig !== xrayState.bnMatchSig;
+          xrayState.bnMatchSig = sig;
+          const detsEl = document.getElementById("xr-bn-dets");
+          if (detsEl && document.activeElement?.id !== "xr-sp-search") {
+            if (sigChanged && xrayState.open && xrayState.tab === "scene") {
+              render();
+            } else {
+              detsEl.innerHTML = renderBirdnetDetsHtml();
+              bindJumpEvents(detsEl);
+            }
+          }
+          if (res.detections?.some((d) => !d.isSound) && sigChanged) {
+            const first = res.detections.find((d) => !d.isSound);
+            xrayState.hooks?.showToast?.(`BirdNET+ heard ${first.label} (${Math.round(first.confidence * 100)}%)`, 2800);
+          }
+        },
+        onError: (msg) => {
+          xrayState.bnStatus = "idle";
+          xrayState.bnError = msg;
+          xrayState.bnProgress = null;
+          syncSettingsBirdnetChip();
+          if (xrayState.open) render();
+        },
+      });
+    } catch {
+      // handled in onError
+    }
+  }
+
+  async function preloadBirdnetModels() {
+    if (!window.BirdNetWeb || xrayState.bnStatus === "loading") return;
+    xrayState.bnError = "";
+    xrayState.bnStatus = "loading";
+    render();
+    try {
+      await window.BirdNetWeb.loadModels((p) => {
+        xrayState.bnProgress = p;
+        updateBirdnetLiveDom();
+      });
+      xrayState.bnCached = true;
+      xrayState.bnStatus = "idle";
+      xrayState.bnProgress = null;
+      syncSettingsBirdnetChip();
+      xrayState.hooks?.showToast?.("BirdNET+ V3.0 cached offline for instant listening");
+    } catch (e) {
+      xrayState.bnStatus = "idle";
+      xrayState.bnProgress = null;
+      xrayState.bnError = e.message || "Could not download BirdNET+ models.";
+    }
+    render();
+  }
+
+  async function clearBirdnetCache() {
+    if (!window.BirdNetWeb) return;
+    await window.BirdNetWeb.clearModelCache();
+    xrayState.bnCached = false;
+    xrayState.bnStatus = "idle";
+    xrayState.bnProgress = null;
+    xrayState.bnResult = null;
+    xrayState.bnMatchSig = "";
+    syncSettingsBirdnetChip();
+    xrayState.hooks?.showToast?.("BirdNET+ V3.0 cache cleared");
+    render();
   }
 
   async function fetchInatPage(geo, taxaFilter, page = 1, perPage = 200, radiusKm = 45) {
@@ -284,9 +811,15 @@ window.XRayUI = (() => {
     if (streamChanged || switchTaxa || force) {
       xrayState.guideTaxon = "ALL";
       xrayState.guideQuery = "";
+      xrayState.guideMatchedOnly = false;
       xrayState.guideLimit = 48;
       xrayState.sceneLimit = 8;
       xrayState.selectedSpecies = null;
+      xrayState.detailPhotoIdx = 0;
+    }
+    if (streamChanged && window.BirdNetWeb) {
+      const geo = stream.geo || {};
+      window.BirdNetWeb.setLocation(geo.lat, geo.lon, { skipGeo: !!geo.orbit || stream.group === "Zoos & Sanctuaries" });
     }
     xrayState.loading = true;
     xrayState.error = "";
@@ -381,12 +914,17 @@ window.XRayUI = (() => {
     return parts.length ? `<div class="xr-stats-grid">${parts.join("")}</div>` : "";
   }
 
-  function renderSpeciesRow(sp, idx) {
+  function renderSpeciesRow(sp, idx, matchInfo = null) {
+    const matchCls = matchInfo ? " is-match" : "";
+    const matchBadge = matchInfo
+      ? `<i class="xr-match-badge" title="Matches detection: ${esc(matchInfo.label)}">${esc(matchInfo.reason)}</i>`
+      : "";
     return (
-      `<button class="xr-sp-card" data-xr-sp="${idx}" type="button">` +
+      `<button class="xr-sp-card${matchCls}" data-xr-sp="${idx}" type="button">` +
         `<div class="xr-sp-thumb">` +
           (sp.photo ? `<img src="${esc(sp.photo)}" alt="" loading="lazy" onerror="this.remove()" />` : `<span>${esc(taxonLabel(sp.iconic_taxon))}</span>`) +
           `<i class="xr-sp-taxon">${esc(taxonLabel(sp.iconic_taxon))}</i>` +
+          matchBadge +
         `</div>` +
         `<div class="xr-sp-info">` +
           `<div class="xr-sp-name">${esc(sp.name)}</div>` +
@@ -400,7 +938,7 @@ window.XRayUI = (() => {
     );
   }
 
-  function buildSpeciesControlsHtml(d, compact = false) {
+  function buildSpeciesControlsHtml(d, preds, matchedCount, compact = false) {
     const spList = (d && d.species) || [];
     const taxaCounts = {};
     for (const sp of spList) {
@@ -411,9 +949,12 @@ window.XRayUI = (() => {
       .sort((a, b) => b[1] - a[1])
       .slice(0, compact ? 5 : 7)
       .map(([t, c]) => (
-        `<button class="xr-chip-btn ${xrayState.guideTaxon === t ? "active" : ""}" data-xr-taxon="${esc(t)}" type="button">${esc(taxonLabel(t))} (${c})</button>`
+        `<button class="xr-chip-btn ${xrayState.guideTaxon === t && !xrayState.guideMatchedOnly ? "active" : ""}" data-xr-taxon="${esc(t)}" type="button">${esc(taxonLabel(t))} (${c})</button>`
       )).join("");
     const hasGroupFilter = !!d?.taxa_filter || xrayState.guideAllTaxa;
+    const matchChip = matchedCount > 0
+      ? `<button class="xr-chip-btn is-match-chip ${xrayState.guideMatchedOnly ? "active" : ""}" data-xr-matched="1" type="button">Matched (${matchedCount})</button>`
+      : "";
     return (
       `<div class="xr-guide-controls">` +
         `<input class="xr-search-input" id="xr-sp-search" type="search" placeholder="Search species or scientific name…" value="${esc(xrayState.guideQuery)}" autocomplete="off" />` +
@@ -423,9 +964,10 @@ window.XRayUI = (() => {
               `<button class="xr-chip-btn ${xrayState.guideAllTaxa ? "active" : ""}" data-xr-scope="all" type="button">All Wildlife &amp; Plants</button>` +
             `</div>`
           : "") +
-        (taxonButtons
+        ((taxonButtons || matchChip)
           ? `<div class="xr-chip-row">` +
-              `<button class="xr-chip-btn ${xrayState.guideTaxon === "ALL" ? "active" : ""}" data-xr-taxon="ALL" type="button">All (${spList.length})</button>` +
+              `<button class="xr-chip-btn ${xrayState.guideTaxon === "ALL" && !xrayState.guideMatchedOnly ? "active" : ""}" data-xr-taxon="ALL" type="button">All (${spList.length})</button>` +
+              matchChip +
               taxonButtons +
             `</div>`
           : "") +
@@ -434,12 +976,13 @@ window.XRayUI = (() => {
     );
   }
 
-  function renderSceneTab(d, stream) {
+  function renderSceneTab(d, stream, preds) {
     const spList = (d && d.species) || [];
     const totalSp = (d && (d.species_total || spList.length)) || 0;
-    const { countTxt, gridHtml } = renderSpeciesResultsHtml(d, true);
+    const matchedCount = preds.length ? spList.filter((sp) => !!bestSpeciesMatch(sp, preds)).length : 0;
+    const { countTxt, gridHtml } = renderSpeciesResultsHtml(d, preds, true);
     const controlsHtml = spList.length
-      ? buildSpeciesControlsHtml(d, true).replace(
+      ? buildSpeciesControlsHtml(d, preds, matchedCount, true).replace(
           '<div class="xr-sp-count-line" id="xr-sp-count-line"></div>',
           `<div class="xr-sp-count-line" id="xr-sp-count-line">${esc(countTxt)}</div>`
         )
@@ -447,6 +990,7 @@ window.XRayUI = (() => {
     return (
       `<div class="xr-section">` +
         renderContextCards(d, stream) +
+        renderBirdnetCard() +
         (spList.length
           ? `<div class="xr-block">` +
               `<div class="xr-block-head">` +
@@ -455,7 +999,7 @@ window.XRayUI = (() => {
               `</div>` +
               controlsHtml +
               `<div id="xr-sp-results">${gridHtml}</div>` +
-              `<div class="xr-disclaimer">Regional sightings via iNaturalist within 45 km — wildlife commonly recorded near this site.</div>` +
+              `<div class="xr-disclaimer">${matchedCount > 0 ? `${matchedCount} species matched live BirdNET+ detections and are pinned first. ` : ""}Regional sightings via iNaturalist within 45 km — wildlife commonly recorded near this site.</div>` +
             `</div>`
           : (xrayState.loading
               ? `<div class="xr-loading"><div class="xr-spinner"></div><span>Loading regional wildlife &amp; telemetry…</span></div>`
@@ -466,37 +1010,54 @@ window.XRayUI = (() => {
     );
   }
 
-  function getFilteredSpecies(spList) {
+  function getFilteredSpecies(spList, preds) {
     const q = xrayState.guideQuery.trim().toLowerCase();
     const qSing = normWords(q).map(singularize);
     const tx = xrayState.guideTaxon;
+    const onlyMatched = !!xrayState.guideMatchedOnly;
     const out = [];
     for (let i = 0; i < spList.length; i++) {
       const sp = spList[i];
-      if (tx !== "ALL" && sp.iconic_taxon !== tx) continue;
+      const match = preds.length ? bestSpeciesMatch(sp, preds) : null;
+      if (onlyMatched && !match) continue;
+      if (!onlyMatched && tx !== "ALL" && sp.iconic_taxon !== tx) continue;
       if (q) {
         const hay = `${sp.name || ""} ${sp.scientific_name || ""} ${taxonLabel(sp.iconic_taxon)}`.toLowerCase();
         const hayTokens = normWords(hay).map(singularize);
         const tokenHit = qSing.length > 0 && qSing.every((qt) => hay.includes(qt) || hayTokens.some((ht) => ht.includes(qt)));
         if (!hay.includes(q) && !tokenHit) continue;
       }
-      out.push({ sp, idx: i });
+      out.push({ sp, idx: i, match });
+    }
+    if (preds.length) {
+      out.sort((a, b) => {
+        const sa = a.match ? a.match.score : 0;
+        const sb = b.match ? b.match.score : 0;
+        if (sa !== sb) return sb - sa;
+        return (b.sp.count || 0) - (a.sp.count || 0);
+      });
     }
     return out;
   }
 
-  function renderSpeciesResultsHtml(d, isScene = false) {
+  function renderSpeciesResultsHtml(d, preds, isScene = false) {
     const spList = (d && d.species) || [];
     const totalDoc = Number(d?.species_total || spList.length || 0);
-    const filtered = getFilteredSpecies(spList);
+    const filtered = getFilteredSpecies(spList, preds);
     const limit = isScene ? xrayState.sceneLimit : xrayState.guideLimit;
     const shown = filtered.slice(0, limit);
     const localMore = filtered.length > shown.length;
     const apiMore = !!d?.species_has_more;
+    const matchedShown = filtered.filter((e) => !!e.match).length;
 
-    const countTxt = filtered.length === spList.length
-      ? `Showing ${shown.length} of ${spList.length}${totalDoc > spList.length ? ` (${totalDoc.toLocaleString()} documented)` : ""}`
-      : `${filtered.length} matching • showing ${shown.length}`;
+    let countTxt;
+    if (xrayState.guideMatchedOnly) {
+      countTxt = `${filtered.length} matched detection${filtered.length === 1 ? "" : "s"} • showing ${shown.length}`;
+    } else if (filtered.length === spList.length) {
+      countTxt = `Showing ${shown.length} of ${spList.length}${totalDoc > spList.length ? ` (${totalDoc.toLocaleString()} documented)` : ""}${matchedShown ? ` • ${matchedShown} matched` : ""}`;
+    } else {
+      countTxt = `${filtered.length} matching • showing ${shown.length}`;
+    }
 
     let footer = "";
     if (localMore) {
@@ -528,16 +1089,29 @@ window.XRayUI = (() => {
     return {
       countTxt,
       gridHtml: shown.length
-        ? `<div class="xr-sp-grid">${shown.map((e) => renderSpeciesRow(e.sp, e.idx)).join("")}</div>${footer}`
+        ? `<div class="xr-sp-grid">${shown.map((e) => renderSpeciesRow(e.sp, e.idx, e.match)).join("")}</div>${footer}`
         : emptyHtml,
     };
+  }
+
+  function bindJumpEvents(container) {
+    container.querySelectorAll("[data-xr-jump]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const pred = xrayState.jumpTargets[Number(el.dataset.xrJump)];
+        if (pred) jumpToPrediction(pred);
+      });
+    });
   }
 
   function bindGuideGridEvents(container) {
     container.querySelectorAll("[data-xr-sp]").forEach((b) => {
       b.onclick = () => {
-        xrayState.selectedSpecies = Number(b.dataset.xrSp);
+        const idx = Number(b.dataset.xrSp);
+        xrayState.selectedSpecies = idx;
+        xrayState.detailPhotoIdx = 0;
         xrayState.tab = "guide";
+        const sp = xrayState.data?.species?.[idx];
+        if (sp) loadTaxonDetail(sp);
         render();
       };
     });
@@ -552,49 +1126,130 @@ window.XRayUI = (() => {
     container.querySelector("#xr-sp-more-api")?.addEventListener("click", loadMoreSpeciesFromApi);
   }
 
+  function bindDetailEvents(container, sp, entry) {
+    const photos = getDetailPhotos(sp, entry?.detail);
+    container.querySelectorAll("[data-xr-photo]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.dataset.xrPhoto);
+        if (!photos[idx]) return;
+        xrayState.detailPhotoIdx = idx;
+        const hero = document.getElementById("xr-detail-hero-img");
+        if (hero) hero.src = photos[idx].url;
+        const attr = document.getElementById("xr-photo-attr");
+        if (attr) {
+          attr.textContent = photos[idx].attribution || "";
+          attr.classList.toggle("hidden", !photos[idx].attribution);
+        }
+        container.querySelectorAll("[data-xr-photo]").forEach((el) => {
+          el.classList.toggle("active", Number(el.dataset.xrPhoto) === idx);
+        });
+      });
+    });
+  }
+
   function refreshSpeciesGridOnly() {
     const resEl = document.getElementById("xr-sp-results");
     const cntEl = document.getElementById("xr-sp-count-line");
     if (!resEl || !xrayState.data) return;
-    const { countTxt, gridHtml } = renderSpeciesResultsHtml(xrayState.data, xrayState.tab === "scene");
+    const preds = collectActivePredictions();
+    const { countTxt, gridHtml } = renderSpeciesResultsHtml(xrayState.data, preds, xrayState.tab === "scene");
     if (cntEl) cntEl.textContent = countTxt;
     resEl.innerHTML = gridHtml;
     bindGuideGridEvents(resEl);
   }
 
-  function renderGuideTab(d) {
+  function renderGuideTab(d, preds) {
     const spList = (d && d.species) || [];
     if (xrayState.selectedSpecies !== null && spList[xrayState.selectedSpecies]) {
       const sp = spList[xrayState.selectedSpecies];
+      const match = preds.length ? bestSpeciesMatch(sp, preds) : null;
+      const tid = Number(sp.taxon_id || 0);
+      const entry = tid ? xrayState.taxonDetailCache.get(tid) : null;
+      const det = entry?.detail || null;
+      const photos = getDetailPhotos(sp, det);
+      const pIdx = Math.min(xrayState.detailPhotoIdx, Math.max(0, photos.length - 1));
+      const heroPhoto = photos[pIdx] || null;
+      const consLabel = det?.conservation?.status || sp.conservation || "";
+      const consMeta = [det?.conservation?.authority, det?.conservation?.place].filter(Boolean).join(" • ");
+      const consCode = det?.conservation?.code || sp.conservation_code || "";
+      const wikiUrl = det?.wikipedia_url || sp.wiki_url || "";
+      const inatUrl = tid ? `https://www.inaturalist.org/taxa/${encodeURIComponent(tid)}` : "";
+      const isThreatened = ["CR", "EN", "VU", "NT", "EW", "EX"].includes(consCode);
+      const statusTags = [];
+      if (det?.extinct) statusTags.push(`<span class="xr-status-chip extinct">Extinct</span>`);
+      else if (isThreatened && consLabel) statusTags.push(`<span class="xr-status-chip warn">${esc(consLabel)}</span>`);
+      const obsList = entry?.obs || [];
+
       return (
         `<div class="xr-section">` +
           `<button class="xr-back-btn" id="xr-sp-back" type="button">‹ Back to Field Guide</button>` +
           `<div class="xr-sp-detail">` +
-            (sp.photo ? `<img class="xr-sp-detail-img" src="${esc(sp.photo)}" alt="${esc(sp.name)}" />` : "") +
+            (heroPhoto
+              ? `<div class="xr-detail-hero">` +
+                  `<img class="xr-sp-detail-img" id="xr-detail-hero-img" src="${esc(heroPhoto.url)}" alt="${esc(sp.name)}" />` +
+                  `<div class="xr-photo-attr${heroPhoto.attribution ? "" : " hidden"}" id="xr-photo-attr">${esc(heroPhoto.attribution)}</div>` +
+                `</div>`
+              : "") +
+            (photos.length > 1
+              ? `<div class="xr-gallery-strip">` +
+                  photos.map((ph, i) => (
+                    `<button class="xr-gallery-thumb${i === pIdx ? " active" : ""}" data-xr-photo="${i}" type="button" aria-label="Photo ${i + 1}">` +
+                      `<img src="${esc(ph.url)}" alt="" loading="lazy" />` +
+                    `</button>`
+                  )).join("") +
+                `</div>`
+              : "") +
             `<div class="xr-sp-detail-body">` +
-              `<span class="xr-source-tag likely">iNaturalist • Likely Nearby</span>` +
+              `<div class="xr-detail-tags">` +
+                `<span class="xr-source-tag ${match ? "confirmed" : "likely"}">${match ? `${esc(match.reason)} • ${esc(match.label)}` : "iNaturalist • Likely Nearby"}</span>` +
+                statusTags.join("") +
+              `</div>` +
               `<h3>${esc(sp.name)}</h3>` +
               `<div class="xr-sp-detail-sci">${esc(sp.scientific_name)}</div>` +
+              (det?.breadcrumb?.length ? `<div class="xr-taxa-crumb">${det.breadcrumb.map((b) => esc(b)).join(" <span>›</span> ")}</div>` : "") +
               `<div class="xr-stats-grid">` +
                 `<div class="xr-stat-card"><span class="xr-stat-k">Group</span><strong>${esc(taxonLabel(sp.iconic_taxon))}</strong></div>` +
-                `<div class="xr-stat-card"><span class="xr-stat-k">${esc(d.month_name || "This Month")}</span><strong>${sp.count.toLocaleString()} reports</strong></div>` +
-                (sp.conservation ? `<div class="xr-stat-card warn"><span class="xr-stat-k">Conservation</span><strong>${esc(sp.conservation)}</strong></div>` : "") +
+                `<div class="xr-stat-card"><span class="xr-stat-k">${esc(d.month_name || "This Month")}</span><strong>${sp.count.toLocaleString()} nearby</strong></div>` +
+                (det?.observations_count ? `<div class="xr-stat-card"><span class="xr-stat-k">Global Reports</span><strong>${det.observations_count.toLocaleString()}</strong></div>` : "") +
+                (consLabel ? `<div class="xr-stat-card${isThreatened ? " warn" : ""}"><span class="xr-stat-k">Conservation</span><strong>${esc(consLabel)}</strong>${consMeta ? `<small>${esc(consMeta)}</small>` : ""}</div>` : "") +
               `</div>` +
-              (sp.wiki_url ? `<a class="xr-wiki-btn" href="${esc(sp.wiki_url)}" target="_blank" rel="noopener noreferrer">Open Field Summary (Wikipedia) ↗</a>` : "") +
+              (entry?.loading ? `<div class="xr-detail-loading"><div class="xr-spinner"></div><span>Loading photos, summary &amp; recent sightings…</span></div>` : "") +
+              (det?.summary ? `<p class="xr-detail-summary">${esc(det.summary)}</p>` : "") +
+              (obsList.length
+                ? `<div class="xr-block">` +
+                    `<div class="xr-block-head"><h4>Recent Nearby Sightings</h4></div>` +
+                    `<div class="xr-obs-grid">` +
+                      obsList.map((o) => (
+                        `<a class="xr-obs-card" href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">` +
+                          `<div class="xr-obs-thumb">${o.thumb ? `<img src="${esc(o.thumb)}" alt="" loading="lazy" onerror="this.remove()" />` : `<span>No photo</span>`}</div>` +
+                          `<div class="xr-obs-meta">` +
+                            `<strong>${esc(o.date || "Recent")}</strong>` +
+                            `<span>${esc(o.place || (o.user ? `@${o.user}` : "Nearby"))}</span>` +
+                          `</div>` +
+                        `</a>`
+                      )).join("") +
+                    `</div>` +
+                  `</div>`
+                : "") +
+              `<div class="xr-detail-actions">` +
+                (inatUrl ? `<a class="xr-wiki-btn primary" href="${esc(inatUrl)}" target="_blank" rel="noopener noreferrer">View on iNaturalist ↗</a>` : "") +
+                (wikiUrl ? `<a class="xr-wiki-btn" href="${esc(wikiUrl)}" target="_blank" rel="noopener noreferrer">Wikipedia ↗</a>` : "") +
+              `</div>` +
             `</div>` +
           `</div>` +
         `</div>`
       );
     }
+    const matchedCount = preds.length ? spList.filter((sp) => !!bestSpeciesMatch(sp, preds)).length : 0;
     const totalDoc = Number(d?.species_total || spList.length || 0);
-    const { countTxt, gridHtml } = renderSpeciesResultsHtml(d, false);
-    const controlsHtml = buildSpeciesControlsHtml(d, false).replace(
+    const { countTxt, gridHtml } = renderSpeciesResultsHtml(d, preds, false);
+    const controlsHtml = buildSpeciesControlsHtml(d, preds, matchedCount, false).replace(
       '<div class="xr-sp-count-line" id="xr-sp-count-line"></div>',
       `<div class="xr-sp-count-line" id="xr-sp-count-line">${esc(countTxt)}</div>`
     );
     return (
       `<div class="xr-section">` +
-        `<div class="xr-banner likely"><strong>${totalDoc.toLocaleString()}</strong> documented species within 45 km in <strong>${esc(d?.month_name || "this month")}</strong> (iNaturalist).</div>` +
+        `<div class="xr-banner likely"><strong>${totalDoc.toLocaleString()}</strong> documented species within 45 km in <strong>${esc(d?.month_name || "this month")}</strong> (iNaturalist).${matchedCount > 0 ? ` <strong>${matchedCount}</strong> match live BirdNET+ detections.` : ""}</div>` +
         controlsHtml +
         `<div id="xr-sp-results">${gridHtml}</div>` +
       `</div>`
@@ -603,26 +1258,49 @@ window.XRayUI = (() => {
 
   function renderSourcesTab() {
     const rows = [
-      { n: "iNaturalist Field Guide", s: "Live regional species checklists fetched directly in your browser (200/page + Load More)." },
-      { n: "Open-Meteo Weather", s: "Current temperature, wind speed, cloud cover, and sky conditions at each site." },
-      { n: "WhereTheISS Orbital Feed", s: "Live latitude, longitude, altitude, and velocity for Low Earth Orbit streams." },
-      { n: "USGS Seismic Feed", s: "Recent earthquakes within 160 km on Volcanoes & Geology cameras." },
-      { n: "Local Solar Calculator", s: "On-device day, twilight, and night terminator computed directly in JavaScript." },
+      {
+        n: "BirdNET+ V3.0 + Geomodel V4.0",
+        s: xrayState.bnCached
+          ? "Cached locally in browser storage (~78 MB). Runs 100% on-device via ONNX Runtime Web."
+          : "Opt-in via BirdBox-Live CDN (~78 MB downloaded once when you start listening).",
+        tag: xrayState.bnStatus === "listening" ? "Live" : (xrayState.bnCached ? "Cached" : "Opt-In"),
+        ok: xrayState.bnCached || xrayState.bnStatus === "listening",
+      },
+      { n: "iNaturalist Field Guide", s: "Live regional species checklists, multi-photo galleries, taxonomy & nearby sightings.", tag: "Live", ok: true },
+      { n: "Open-Meteo Weather", s: "Current temperature, wind speed, cloud cover, and sky conditions at each site.", tag: "Live", ok: true },
+      { n: "WhereTheISS Orbital Feed", s: "Live latitude, longitude, altitude, and velocity for Low Earth Orbit streams.", tag: "Live", ok: true },
+      { n: "USGS Seismic Feed", s: "Recent earthquakes within 160 km on Volcanoes & Geology cameras.", tag: "Live", ok: true },
+      { n: "Local Solar Calculator", s: "On-device day, twilight, and night terminator computed directly in JavaScript.", tag: "Live", ok: true },
     ];
+    const showProg = !!xrayState.bnProgress && xrayState.bnStatus === "loading";
+    const pct = xrayState.bnProgress?.totalBytes
+      ? Math.min(100, Math.round((xrayState.bnProgress.loadedBytes / xrayState.bnProgress.totalBytes) * 100))
+      : 0;
     return (
       `<div class="xr-section">` +
         `<div class="xr-block">` +
-          `<div class="xr-block-head"><h4>Live Browser Data Sources</h4><button class="xr-link-btn" id="xr-btn-refresh" type="button">↻ Refresh</button></div>` +
+          `<div class="xr-block-head"><h4>Live Browser Data &amp; AI</h4><button class="xr-link-btn" id="xr-btn-refresh" type="button">↻ Refresh</button></div>` +
           `<div class="xr-tool-list">` +
           rows.map((r) => (
             `<div class="xr-tool-row">` +
               `<div><strong>${esc(r.n)}</strong><small>${esc(r.s)}</small></div>` +
-              `<span class="xr-pill-tag ok">Live</span>` +
+              `<span class="xr-pill-tag ${r.ok ? "ok" : "opt"}">${esc(r.tag)}</span>` +
             `</div>`
           )).join("") +
           `</div>` +
+          (window.BirdNetWeb
+            ? `<div class="xr-bn-cache-actions">` +
+                (xrayState.bnCached
+                  ? `<button class="xr-more-btn" id="xr-bn-clear" type="button">Clear BirdNET+ Model Cache (~78 MB)</button>`
+                  : `<button class="xr-bn-run-btn" id="xr-bn-preload" type="button" ${xrayState.bnStatus === "loading" ? "disabled" : ""}>${xrayState.bnStatus === "loading" ? "Downloading…" : "Pre-Download BirdNET+ V3.0 (~78 MB)"}</button>`) +
+                `<div class="xr-bn-progress${showProg ? "" : " hidden"}" id="xr-bn-progress-wrap">` +
+                  `<div class="xr-meter-track"><i id="xr-bn-progress-bar" style="width:${pct}%"></i></div>` +
+                  `<small id="xr-bn-progress-txt">${showProg ? `Downloading ${esc(xrayState.bnProgress.file)}… ${fmtMb(xrayState.bnProgress.loadedBytes)} / ${fmtMb(xrayState.bnProgress.totalBytes)}` : ""}</small>` +
+                `</div>` +
+              `</div>`
+            : "") +
         `</div>` +
-        `<div class="xr-hint">This public GitHub Pages edition runs 100% client-side with zero backend server, keeping only browser-compatible live data feeds.</div>` +
+        `<div class="xr-hint">This public GitHub Pages edition runs 100% client-side with zero backend server. BirdNET+ ONNX models stream directly from BirdBox-Live on demand and stay cached in your browser.</div>` +
         `<button class="xr-disable-btn" id="xr-btn-disable-beta" type="button">Turn Off Scene X-Ray Beta</button>` +
       `</div>`
     );
@@ -645,14 +1323,16 @@ window.XRayUI = (() => {
 
     const stream = curStream();
     const d = xrayState.data;
+    xrayState.jumpTargets = [];
+    const preds = collectActivePredictions();
     panel.classList.remove("hidden");
     document.body.classList.add("xray-open");
 
     const bodyHtml = xrayState.tab === "guide"
-      ? renderGuideTab(d)
+      ? renderGuideTab(d, preds)
       : xrayState.tab === "sources"
         ? renderSourcesTab()
-        : renderSceneTab(d, stream);
+        : renderSceneTab(d, stream, preds);
 
     const guideTotal = d ? (d.species_total || d.species?.length || 0) : 0;
     panel.innerHTML = (
@@ -684,6 +1364,20 @@ window.XRayUI = (() => {
       };
     });
     panel.querySelector("#xr-btn-refresh")?.addEventListener("click", () => loadSceneData(true));
+    panel.querySelector("#xr-bn-toggle")?.addEventListener("click", toggleBirdnetListening);
+    panel.querySelector("#xr-bn-preload")?.addEventListener("click", preloadBirdnetModels);
+    panel.querySelector("#xr-bn-clear")?.addEventListener("click", clearBirdnetCache);
+    panel.querySelectorAll("[data-xr-bn-src]").forEach((b) => {
+      b.onclick = () => {
+        xrayState.bnSource = b.dataset.xrBnSrc;
+        xrayState.bnError = "";
+        if (window.BirdNetWeb?.isListening()) {
+          window.BirdNetWeb.stopListening();
+          xrayState.bnStatus = "idle";
+        }
+        render();
+      };
+    });
     panel.querySelector("#xr-sp-back")?.addEventListener("click", () => {
       xrayState.selectedSpecies = null;
       render();
@@ -697,6 +1391,16 @@ window.XRayUI = (() => {
     panel.querySelectorAll("[data-xr-taxon]").forEach((b) => {
       b.onclick = () => {
         xrayState.guideTaxon = b.dataset.xrTaxon;
+        xrayState.guideMatchedOnly = false;
+        xrayState.guideLimit = 48;
+        xrayState.sceneLimit = 8;
+        render();
+      };
+    });
+    panel.querySelectorAll("[data-xr-matched]").forEach((b) => {
+      b.onclick = () => {
+        xrayState.guideMatchedOnly = !xrayState.guideMatchedOnly;
+        if (xrayState.guideMatchedOnly) xrayState.guideTaxon = "ALL";
         xrayState.guideLimit = 48;
         xrayState.sceneLimit = 8;
         render();
@@ -710,7 +1414,12 @@ window.XRayUI = (() => {
         }
       };
     });
+    bindJumpEvents(panel);
     bindGuideGridEvents(panel);
+    if (xrayState.tab === "guide" && xrayState.selectedSpecies !== null && xrayState.data?.species?.[xrayState.selectedSpecies]) {
+      const selSp = xrayState.data.species[xrayState.selectedSpecies];
+      bindDetailEvents(panel, selSp, xrayState.taxonDetailCache.get(Number(selSp.taxon_id || 0)));
+    }
     panel.querySelector("#xr-btn-disable-beta")?.addEventListener("click", () => {
       xrayState.hooks?.disableBeta?.();
     });
@@ -721,6 +1430,7 @@ window.XRayUI = (() => {
     xrayState.open = true;
     if (opts.tab) xrayState.tab = opts.tab;
     render();
+    if (!xrayState.bnCacheChecked) refreshBirdnetCacheStatus();
     const shouldAuto = !!(xrayState.hooks?.shouldAutoLoad?.() ?? true);
     if (shouldAuto || opts.force) loadSceneData(!!opts.force);
     xrayState.hooks?.onOpen?.();
@@ -752,6 +1462,10 @@ window.XRayUI = (() => {
   }
 
   function onStreamChanged(stream) {
+    if (stream && window.BirdNetWeb) {
+      const geo = stream.geo || {};
+      window.BirdNetWeb.setLocation(geo.lat, geo.lon, { skipGeo: !!geo.orbit || stream.group === "Zoos & Sanctuaries" });
+    }
     if (!isEnabled() || !xrayState.open || !stream) return;
     if (xrayState.streamId !== stream.id) {
       loadSceneData(false);
@@ -759,15 +1473,21 @@ window.XRayUI = (() => {
   }
 
   function syncPrefs() {
-    if (!isEnabled() && xrayState.open) {
-      xrayState.open = false;
+    if (!isEnabled()) {
+      if (window.BirdNetWeb?.isListening()) {
+        window.BirdNetWeb.stopListening();
+        xrayState.bnStatus = "idle";
+      }
+      if (xrayState.open) xrayState.open = false;
     }
+    syncSettingsBirdnetChip();
     render();
   }
 
   function init(hooks) {
     xrayState.hooks = hooks;
     document.getElementById("btn-xray")?.addEventListener("click", toggle);
+    refreshBirdnetCacheStatus();
     render();
   }
 

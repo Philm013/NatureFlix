@@ -1,7 +1,7 @@
 /* NatureFlix (Nat-Flix) GitHub Pages Service Worker */
 "use strict";
 
-const CACHE_VERSION = "v5";
+const CACHE_VERSION = "v6";
 const SHELL_CACHE = `natflix-ghp-shell-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `natflix-ghp-runtime-${CACHE_VERSION}`;
 const CACHE_PREFIX = "natflix-ghp-";
@@ -19,6 +19,7 @@ const SHELL_ASSETS = [
   "./world_data.js",
   "./world_map.js",
   "./soundscapes.js",
+  "./birdnet_web.js",
   "./xray.js",
   "./hls.min.js",
   "./icon.svg",
@@ -37,6 +38,7 @@ const SWR_PATHS = new Set([
   rel("world_data.js"),
   rel("world_map.js"),
   rel("soundscapes.js"),
+  rel("birdnet_web.js"),
   rel("xray.js"),
 ]);
 const CATALOG_PATH = rel("cams.json");

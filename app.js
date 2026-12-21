@@ -98,6 +98,8 @@
     ytSeq: 0,
     ytAutoplayBlocked: false,
     ytAutoplayTimer: null,
+    docPipWin: null,
+    embedLayerEl: null,
 
     // Drift Expedition state
     driftTour: null,
@@ -374,7 +376,89 @@
     return null;
   }
 
+  function syncDocPipMeta() {
+    const pw = state.docPipWin;
+    if (!pw || pw.closed) return;
+    const t = pw.document.getElementById("nf-pip-title");
+    if (t) t.textContent = state.current?.name || "NatureFlix";
+    const pb = pw.document.getElementById("nf-pip-play");
+    if (pb) pb.textContent = isCurrentPaused() ? "▶" : "❚❚";
+    const mb = pw.document.getElementById("nf-pip-mute");
+    if (mb) mb.textContent = (isYtActive() ? (state.ytMuted || state.userMuted) : state.userMuted) ? "🔇" : "🔊";
+  }
+
+  function embedLayerEl() {
+    return state.embedLayerEl || $("embed-layer");
+  }
+
+  async function openDocumentPipForEmbed() {
+    if (state.docPipWin && !state.docPipWin.closed) {
+      state.docPipWin.close();
+      return true;
+    }
+    if (!window.documentPictureInPicture || typeof window.documentPictureInPicture.requestWindow !== "function") {
+      return false;
+    }
+    const embedLayer = embedLayerEl();
+    const videoFrame = $("video-frame");
+    if (!embedLayer || embedLayer.classList.contains("hidden") || !videoFrame) return false;
+    state.embedLayerEl = embedLayer;
+
+    const pipWin = await window.documentPictureInPicture.requestWindow({ width: 480, height: 304 });
+    state.docPipWin = pipWin;
+    const pd = pipWin.document;
+    pd.title = state.current?.name ? `${state.current.name} — NatureFlix` : "NatureFlix PiP";
+    const st = pd.createElement("style");
+    st.textContent = `
+      html,body{margin:0;width:100%;height:100%;background:#000;color:#f8fafc;overflow:hidden;font-family:system-ui,-apple-system,sans-serif;display:flex;flex-direction:column}
+      .embed-layer{position:relative;flex:1;min-height:0;width:100%;background:#000}
+      .embed-layer iframe,.embed-layer .yt-player-host{position:absolute;inset:0;width:100%;height:100%;border:0}
+      .embed-shield{position:absolute;inset:0;z-index:2;background:transparent}
+      .nf-pip-bar{display:flex;align-items:center;gap:6px;padding:5px 8px;background:#0b111c;border-top:1px solid rgba(255,255,255,.12);flex-shrink:0}
+      .nf-pip-title{flex:1;min-width:0;font-size:11.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e2e8f0}
+      .nf-pip-btn{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#f8fafc;border-radius:5px;padding:3px 7px;font-size:11px;cursor:pointer;line-height:1.2}
+      .nf-pip-btn:hover{background:rgba(52,211,153,.24);border-color:rgba(52,211,153,.55)}
+    `;
+    pd.head.appendChild(st);
+    const bar = pd.createElement("div");
+    bar.className = "nf-pip-bar";
+    bar.innerHTML =
+      `<span class="nf-pip-title" id="nf-pip-title">${esc(state.current?.name || "NatureFlix")}</span>` +
+      `<button class="nf-pip-btn" id="nf-pip-prev" type="button" title="Previous">⏮</button>` +
+      `<button class="nf-pip-btn" id="nf-pip-play" type="button" title="Play/Pause">❚❚</button>` +
+      `<button class="nf-pip-btn" id="nf-pip-mute" type="button" title="Mute/Unmute">🔊</button>` +
+      `<button class="nf-pip-btn" id="nf-pip-next" type="button" title="Next">⏭</button>`;
+    pd.body.appendChild(embedLayer);
+    pd.body.appendChild(bar);
+    pd.getElementById("nf-pip-prev").onclick = () => stepStream(-1, { quiet: true });
+    pd.getElementById("nf-pip-next").onclick = () => stepStream(1, { quiet: true });
+    pd.getElementById("nf-pip-play").onclick = () => $("btn-play")?.click();
+    pd.getElementById("nf-pip-mute").onclick = () => $("btn-mute")?.click();
+    syncDocPipMeta();
+
+    const holder = document.createElement("div");
+    holder.className = "pip-placeholder";
+    holder.id = "pip-placeholder";
+    holder.style.cssText = "position:absolute;inset:0;display:grid;place-items:center;background:#07090f;color:#94a3b8;font-size:13px;z-index:3;";
+    holder.textContent = "Playing in floating Picture-in-Picture window";
+    videoFrame.appendChild(holder);
+
+    pipWin.addEventListener("pagehide", () => {
+      document.getElementById("pip-placeholder")?.remove();
+      if (embedLayer && videoFrame && !videoFrame.contains(embedLayer)) {
+        videoFrame.appendChild(embedLayer);
+      }
+      state.docPipWin = null;
+      updatePlayUI();
+      updateAudioUI();
+    });
+    return true;
+  }
+
   function exitPipIfActive(reasonToast = "") {
+    if (state.docPipWin && !state.docPipWin.closed) {
+      return false; // Document PiP keeps switching YouTube/HLS seamlessly!
+    }
     try {
       if (document.pictureInPictureElement && typeof document.exitPictureInPicture === "function") {
         document.exitPictureInPicture().catch(() => {});
@@ -1430,7 +1514,7 @@
     $("welcome-portal").classList.add("hidden");
 
     const slot = state.slots[state.activeSlot];
-    const embedHidden = $("embed-layer").classList.contains("hidden");
+    const embedHidden = embedLayerEl()?.classList.contains("hidden") !== false;
     if (
       state.current &&
       state.current.id === target.id &&
@@ -1525,7 +1609,7 @@
   }
 
   function isYtActive() {
-    const layer = $("embed-layer");
+    const layer = embedLayerEl();
     return !!layer && !layer.classList.contains("hidden") && !!state.current && state.current.kind === "youtube";
   }
 
@@ -1558,7 +1642,7 @@
     } catch {}
   }
 
-  function clearEmbed() {
+  function clearEmbed(opts = {}) {
     clearTimeout(state.ytAutoplayTimer);
     state.ytSeq++;
     if (state.ytPlayer) {
@@ -1570,9 +1654,18 @@
     state.ytPaused = false;
     state.ytMuted = false;
     state.ytAutoplayBlocked = false;
-    const layer = $("embed-layer");
-    layer.innerHTML = "";
-    layer.classList.add("hidden");
+    const layer = embedLayerEl();
+    if (layer) {
+      layer.innerHTML = "";
+      layer.classList.add("hidden");
+    }
+    if (!opts.keepPip && state.docPipWin && !state.docPipWin.closed) {
+      const vf = $("video-frame");
+      document.getElementById("pip-placeholder")?.remove();
+      if (layer && vf && !vf.contains(layer)) vf.appendChild(layer);
+      try { state.docPipWin.close(); } catch {}
+      state.docPipWin = null;
+    }
   }
 
   function canUseEmbed(stream) {
@@ -1581,7 +1674,7 @@
   }
 
   function openYouTubeChromeless(stream, opts = {}) {
-    const layer = $("embed-layer");
+    const layer = embedLayerEl();
     const vid = stream.video_id;
     const seq = ++state.ytSeq;
     clearTimeout(state.ytAutoplayTimer);
@@ -1738,9 +1831,9 @@
       openYouTubeChromeless(stream, opts);
       return;
     }
-    clearEmbed();
+    clearEmbed({ keepPip: stream.kind === "twitch" });
     hideLoader();
-    const layer = $("embed-layer");
+    const layer = embedLayerEl();
     let src = "";
     if (stream.kind === "twitch" && stream.url) {
       const ch = stream.url.replace(/\/+$/, "").split("/").pop();
@@ -2819,6 +2912,7 @@
 
     const isFav = state.favorites.has(stream.id);
     $("btn-fav").classList.toggle("fav-on", isFav);
+    syncDocPipMeta();
   }
 
   function hideHud() {
@@ -2849,7 +2943,7 @@
     document.body.classList.remove("hud-hidden", "placard-peek");
     clearTimeout(state.hudTimer);
     const vid = activeVideoEl();
-    const embedActive = !$("embed-layer").classList.contains("hidden");
+    const embedActive = embedLayerEl()?.classList.contains("hidden") === false;
     const isPlayingWindow = !!(state.current && (embedActive || (vid && !vid.paused)));
     const isActiveMosaic = state.mode === "mosaic";
     const prefSec = typeof state.prefs.hudTimeoutSec === "number" ? state.prefs.hudTimeoutSec : 7;
@@ -3005,6 +3099,7 @@
     const paused = isCurrentPaused();
     $("ic-play").classList.toggle("hidden", !paused);
     $("ic-pause").classList.toggle("hidden", paused);
+    syncDocPipMeta();
   }
 
   function updateAudioUI() {
@@ -3016,6 +3111,7 @@
       $("btn-mute").textContent = muted ? "Unmute" : "Mute";
       const showUnmute = !state.onHome && !!state.current && state.ytAutoplayBlocked && !state.userMuted && state.userVol > 0 && state.mode !== "mosaic";
       $("unmute-pill").classList.toggle("hidden", !showUnmute);
+      syncDocPipMeta();
       return;
     }
     const vid = activeVideoEl();
@@ -3025,7 +3121,7 @@
     $("ic-vol-off").classList.toggle("hidden", !muted);
     $("stream-vol").value = muted ? "0" : String(vid.volume);
     $("btn-mute").textContent = muted ? "Unmute" : "Mute";
-    const showUnmute = !state.onHome && !!state.current && muted && !state.userMuted && state.userVol > 0 && !vid.paused && state.mode !== "mosaic" && $("embed-layer").classList.contains("hidden");
+    const showUnmute = !state.onHome && !!state.current && muted && !state.userMuted && state.userVol > 0 && !vid.paused && state.mode !== "mosaic" && embedLayerEl()?.classList.contains("hidden") !== false;
     $("unmute-pill").classList.toggle("hidden", !showUnmute);
   }
 
@@ -3039,7 +3135,7 @@
     const ctx = canvas.getContext("2d", { alpha: false });
 
     setInterval(() => {
-      if (!state.prefs.ambilight || state.mode === "mosaic" || !$("embed-layer").classList.contains("hidden")) {
+      if (!state.prefs.ambilight || state.mode === "mosaic" || embedLayerEl()?.classList.contains("hidden") === false) {
         canvas.classList.remove("ready");
         return;
       }
@@ -5452,9 +5548,12 @@
           }
           vid = p?.vid || null;
         } else {
-          const embedVisible = !$("embed-layer").classList.contains("hidden");
+          const embedVisible = embedLayerEl()?.classList.contains("hidden") === false || (state.docPipWin && !state.docPipWin.closed);
           if (embedVisible) {
-            showToast("Use the embedded player's controls for Picture-in-Picture", 2800);
+            const opened = await openDocumentPipForEmbed();
+            if (!opened) {
+              showToast("YouTube PiP requires Chrome/Edge desktop — or use Open on YouTube ↗", 3400);
+            }
             return;
           }
           if (!state.current) {
@@ -5832,6 +5931,8 @@
       isEnabled: () => !!state.prefs.xrayBetaEnabled,
       shouldAutoLoad: () => state.prefs.xrayAutoLoad !== false,
       getCurrentStream: () => state.current,
+      getActiveVideoEl: () => activeVideoEl(),
+      isHlsActive: () => !state.onHome && state.mode !== "mosaic" && embedLayerEl()?.classList.contains("hidden") !== false && state.current?.kind === "hls",
       showToast: (msg, ms) => showToast(msg, ms || 2400),
       disableBeta: () => {
         state.prefs.xrayBetaEnabled = false;
