@@ -6034,10 +6034,11 @@
     }
     $("pop-backdrop").addEventListener("click", closePopovers);
     document.addEventListener("click", (e) => {
+      if (!e.target || !e.target.isConnected) return;
       if (
         anyPopoverOpen() &&
         !e.target.closest(".popover, .settings-modal, .picker-modal") &&
-        !e.target.closest("#btn-audio-pop, #btn-visual-pop, #btn-home-settings, #btn-mosaic-pick, #mode-drift, #mode-mosaic, [data-act='pick']")
+        !e.target.closest("#btn-audio-pop, #btn-visual-pop, #btn-home-settings, #btn-mosaic-pick, #mode-drift, #mode-mosaic, #btn-flag-stream, #btn-drawer-flag-cam, #btn-pop-shortcuts, #btn-flag-review, [data-act='pick']")
       ) {
         closePopovers();
       }

@@ -1032,7 +1032,14 @@ window.LocalLibraryUI = (() => {
   }
 
   return {
-    init(hooks) { ui.hooks = hooks; },
+    init(hooks) {
+      ui.hooks = hooks;
+      const root = rootEl();
+      if (root && !root._libStopBound) {
+        root._libStopBound = true;
+        root.addEventListener("click", (e) => e.stopPropagation());
+      }
+    },
     render,
     openAddStream() {
       ui.editingStreamId = null;

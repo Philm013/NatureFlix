@@ -1,7 +1,7 @@
 /* NatureFlix (Nat-Flix) GitHub Pages Service Worker */
 "use strict";
 
-const CACHE_VERSION = "v11";
+const CACHE_VERSION = "v12";
 const SHELL_CACHE = `natflix-ghp-shell-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `natflix-ghp-runtime-${CACHE_VERSION}`;
 const CACHE_PREFIX = "natflix-ghp-";

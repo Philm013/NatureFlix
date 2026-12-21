@@ -4537,6 +4537,9 @@ body.home-compact .media-card { flex: 0 0 calc((100% - 48px) / 5.2); }
   border: 1px solid var(--border);
   box-shadow: 0 28px 90px rgba(0, 0, 0, 0.85);
 }
+.settings-modal {
+  height: min(82dvh, 560px);
+}
 .picker-modal {
   width: min(720px, calc(100vw - 24px));
 }
