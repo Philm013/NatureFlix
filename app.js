@@ -7,6 +7,7 @@
     RECENT: "natflix_recent_v1",
     MOSAIC: "natflix_mosaic_v1",
     PREFS: "natflix_prefs_v1",
+    CUSTOM_DRIFTS: "natflix_custom_drifts_v1",
     MUTED: "natflix_muted_v1",
     VOL: "natflix_vol_v1",
   };
@@ -48,6 +49,7 @@
     homeShowNight: true,
     hudTimeoutSec: 7,
     driftSkipOffline: true,
+    driftSkipNight: false,
     peekOnSkip: true,
     uiModeOverride: "auto", // auto | tv | standard
     xrayBetaEnabled: false,
@@ -109,9 +111,15 @@
     driftIdx: 0,
     driftElapsed: 0,
     driftConsecutiveErrors: 0,
+    driftHeld: false,
+    driftQueueQuery: "",
     driftQueueOpen: false,
     driftPreloadedId: null,
     driftPreloadingId: null,
+    customDrifts: [],
+    sleepEndsAt: 0,
+    sleepMinutes: 0,
+    offlineIds: new Map(),
 
     // Home Media Hub state
     heroPicks: [],
@@ -479,8 +487,9 @@
     return false;
   }
 
-  // Initialize recents after `state` exists (avoids TDZ when checking state.tours)
+  // Initialize recents & custom drifts after `state` exists (avoids TDZ when checking state.tours)
   state.recents = normalizeRecents(loadJSON(STORAGE.RECENT, []));
+  state.customDrifts = Array.isArray(loadJSON(STORAGE.CUSTOM_DRIFTS, [])) ? loadJSON(STORAGE.CUSTOM_DRIFTS, []) : [];
 
   // ---------------------------------------------------------------------------
   // Catalog Bootstrap (Static ./cams.json for GitHub Pages)
@@ -1840,6 +1849,7 @@
             if (st === 1) {
               state.ytPaused = false;
               state.driftConsecutiveErrors = 0;
+              clearStreamOffline(stream.id);
               hideLoader();
               try {
                 const isMutedNow = !!state.ytPlayer.isMuted();
@@ -1860,6 +1870,7 @@
           },
           onError: (ev) => {
             if (seq !== state.ytSeq || state.onHome || state.mode === "mosaic") return;
+            markStreamOffline(stream.id, `YouTube error ${ev?.data ?? "?"}`);
             hideLoader();
             if (state.mode === "drift" && !state.onHome && state.prefs.driftSkipOffline) {
               state.driftConsecutiveErrors = (state.driftConsecutiveErrors || 0) + 1;
@@ -2058,6 +2069,7 @@
       onError: (msg) => {
         if (seq !== state.tuneSeq || completed) return;
         completed = true;
+        markStreamOffline(stream.id, msg);
         destroySlot(targetKey, { keepElement: !!pipKey });
         if (state.mode === "drift" && !state.onHome && state.prefs.driftSkipOffline) {
           state.driftConsecutiveErrors = (state.driftConsecutiveErrors || 0) + 1;
@@ -2076,6 +2088,7 @@
   function finishCrossfade(newKey, oldKey, seq, stream, quiet = false) {
     if (seq !== state.tuneSeq) return;
     state.driftConsecutiveErrors = 0;
+    clearStreamOffline(stream.id);
     hideLoader();
     const newEl = state.slots[newKey].el;
     const oldEl = state.slots[oldKey].el;
@@ -2475,6 +2488,7 @@
     ].filter((el) => el && isElemFocusable(el));
     if (topItems.length) rows.push({ key: "live:top", items: topItems });
     const driftItems = [
+      $("btn-drift-hold"),
       $("btn-drift-shuffle"),
       $("btn-drift-share"),
       $("btn-drift-queue"),
@@ -3025,7 +3039,8 @@
       !$("pop-audio").classList.contains("hidden") ||
       !$("settings-modal").classList.contains("hidden") ||
       !$("drift-picker").classList.contains("hidden") ||
-      !$("mosaic-builder").classList.contains("hidden")
+      !$("mosaic-builder").classList.contains("hidden") ||
+      ($("shortcuts-modal") && !$("shortcuts-modal").classList.contains("hidden"))
     );
   }
 
@@ -3035,6 +3050,7 @@
     $("settings-modal").classList.add("hidden");
     $("drift-picker").classList.add("hidden");
     $("mosaic-builder").classList.add("hidden");
+    if ($("shortcuts-modal")) $("shortcuts-modal").classList.add("hidden");
     if ($("pop-backdrop")) $("pop-backdrop").classList.add("hidden");
     state.lastPopoverTrigger = null;
     if (opts.restoreFocus && restoreEl && isRemoteMode() && isElemFocusable(restoreEl)) {
@@ -3363,6 +3379,24 @@
         `</button>`
       );
     }
+    const savedDrifts = getAllSavedDrifts();
+    if (savedDrifts.length) {
+      items.push(`<div class="dp-section-label">Saved Custom Drifts</div>`);
+      for (const cd of savedDrifts) {
+        items.push(
+          `<div class="dp-item-row">` +
+            `<button class="dp-item" data-dp-custom="${esc(cd.id)}" type="button" style="--dp-col:#34d399">` +
+              `<div class="dp-meta">` +
+                `<strong>${esc(cd.name)}</strong>` +
+                `<span>${cd.stream_ids.length} stops • Custom</span>` +
+              `</div>` +
+              `<span class="dp-go">Start ›</span>` +
+            `</button>` +
+            `<button class="dp-del-btn" data-dp-del-custom="${esc(cd.id)}" type="button" title="Delete custom drift" aria-label="Delete ${esc(cd.name)}">&times;</button>` +
+          `</div>`
+        );
+      }
+    }
     for (const t of state.tours) {
       const sample = (t.stream_ids || []).map((id) => state.byId.get(id)).filter(Boolean);
       const col = sample[0] ? realmColor(sample[0].group) : "#38bdf8";
@@ -3656,6 +3690,9 @@
     state.driftIdx = state.driftShuffled ? 0 : startIdx;
     state.driftElapsed = 0;
     state.driftConsecutiveErrors = 0;
+    state.driftHeld = false;
+    state.driftQueueQuery = "";
+    if ($("dq-search")) $("dq-search").value = "";
     recordDriftProgress();
     $("drift-pill").classList.remove("hidden");
     const target = state.driftQueue[state.driftIdx];
@@ -3667,12 +3704,295 @@
     }
     updateDriftUI();
     syncDriftShuffleButtons();
+    syncDriftHoldButton();
     if (isRemoteMode() && !alreadyPlaying) {
       const msg = startIdx > 0
         ? `Resumed at stop ${startIdx + 1}/${queue.length} • Up/Down skip`
         : "Drift started • Up/Down skip • Back shows/hides controls";
       showToast(msg, 2600);
     }
+  }
+
+  const OFFLINE_TTL_MS = 20 * 60 * 1000;
+
+  function markStreamOffline(id, msg = "") {
+    if (!id) return;
+    state.offlineIds.set(id, { ts: Date.now(), msg: String(msg || "") });
+  }
+
+  function clearStreamOffline(id) {
+    if (id) state.offlineIds.delete(id);
+  }
+
+  function isStreamRecentlyOffline(id) {
+    const entry = state.offlineIds.get(id);
+    if (!entry) return false;
+    if (Date.now() - entry.ts > OFFLINE_TTL_MS) {
+      state.offlineIds.delete(id);
+      return false;
+    }
+    return true;
+  }
+
+  function isStreamCurrentlyNight(stream) {
+    if (!stream) return false;
+    if (stream.geo?.orbit) return false;
+    if (stream.group === "Ocean & Aquariums" || stream.group === "Space & Earth") return false;
+    try {
+      return window.ObservatoryMap.getStreamTelemetry(stream, new Date()).icon === "moon";
+    } catch {
+      return false;
+    }
+  }
+
+  function syncDriftHoldButton() {
+    const on = !!(state.mode === "drift" && state.driftHeld);
+    const el = $("btn-drift-hold");
+    if (el) {
+      el.classList.toggle("is-active", on);
+      el.setAttribute("aria-pressed", on ? "true" : "false");
+      const sp = el.querySelector("span");
+      if (sp) sp.textContent = on ? "Held" : "Hold";
+    }
+  }
+
+  function toggleDriftHold() {
+    if (state.mode !== "drift" || !state.driftQueue.length) return false;
+    state.driftHeld = !state.driftHeld;
+    syncDriftHoldButton();
+    updateDriftUI();
+    showToast(state.driftHeld ? "Drift timer held — staying on this view" : "Drift timer resumed", 2200);
+    return true;
+  }
+
+  function setSleepTimer(minutes) {
+    const mins = Math.max(0, Number(minutes) || 0);
+    state.sleepMinutes = mins;
+    state.sleepEndsAt = mins > 0 ? Date.now() + mins * 60 * 1000 : 0;
+    if (soundscapes && mins === 0) soundscapes.setVolume(state.prefs.soundscapeVol);
+    updateSleepUI();
+    if (mins > 0) showToast(`Sleep timer set for ${mins >= 60 ? `${mins / 60}h` : `${mins}m`}`, 2200);
+    else showToast("Sleep timer canceled", 1800);
+  }
+
+  function formatSleepRemaining(ms) {
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+  }
+
+  function updateSleepUI() {
+    const badge = $("btn-sleep-badge");
+    const statusLine = $("sleep-status");
+    const active = state.sleepEndsAt > Date.now();
+    document.querySelectorAll("#seg-sleep .seg-btn").forEach((el) => {
+      el.classList.toggle("active", Number(el.dataset.sleep) === (active ? state.sleepMinutes : 0));
+    });
+    if (!active) {
+      if (badge) badge.classList.add("hidden");
+      if (statusLine) statusLine.classList.add("hidden");
+      return;
+    }
+    const remMs = state.sleepEndsAt - Date.now();
+    const txt = formatSleepRemaining(remMs);
+    if (badge) {
+      badge.textContent = `☽ ${txt}`;
+      badge.classList.remove("hidden");
+    }
+    if (statusLine) {
+      statusLine.textContent = `Pausing playback in ${txt}`;
+      statusLine.classList.remove("hidden");
+    }
+  }
+
+  function triggerSleepExpiry() {
+    state.sleepEndsAt = 0;
+    state.sleepMinutes = 0;
+    soundscapes.setMode("off");
+    soundscapes.setVolume(state.prefs.soundscapeVol);
+    state.prefs.soundscape = "off";
+    renderSoundscapeControls();
+    pausePlaybackForBrowse();
+    updateSleepUI();
+    showToast("Sleep timer paused playback", 4000);
+  }
+
+  function getAllSavedDrifts() {
+    const out = [];
+    for (const d of state.customDrifts || []) {
+      const ids = Array.isArray(d?.stream_ids) ? d.stream_ids.filter((id) => state.byId.has(id)) : [];
+      if (d?.id && d?.name && ids.length) {
+        out.push({ id: String(d.id), name: String(d.name), stream_ids: ids });
+      }
+    }
+    return out;
+  }
+
+  function saveCurrentDriftAsCustom() {
+    if (!state.driftQueue.length) return;
+    const defName = `${state.driftTour?.name || "Custom Drift"} (Saved)`;
+    const input = window.prompt("Name for this saved drift:", defName);
+    if (!input) return;
+    const name = input.trim().slice(0, 60);
+    if (!name) return;
+    const entry = {
+      id: `custom.${Date.now().toString(36)}`,
+      name,
+      stream_ids: state.driftQueue.map((s) => s.id),
+    };
+    state.customDrifts = [entry, ...state.customDrifts.filter((x) => x.name !== name)].slice(0, 20);
+    saveJSON(STORAGE.CUSTOM_DRIFTS, state.customDrifts);
+    renderExpeditions();
+    showToast(`Saved "${name}" (${entry.stream_ids.length} stops)`, 2600);
+  }
+
+  function deleteCustomDrift(id) {
+    state.customDrifts = state.customDrifts.filter((x) => x.id !== id);
+    saveJSON(STORAGE.CUSTOM_DRIFTS, state.customDrifts);
+    renderExpeditions();
+    if (!$("drift-picker").classList.contains("hidden")) openDriftPicker(null, state.lastPopoverTrigger);
+    showToast("Saved drift deleted");
+  }
+
+  function moveDriftQueueItem(idx, delta) {
+    const to = idx + delta;
+    if (idx < 0 || idx >= state.driftQueue.length || to < 0 || to >= state.driftQueue.length) return;
+    const curId = state.driftQueue[state.driftIdx]?.id;
+    const [item] = state.driftQueue.splice(idx, 1);
+    state.driftQueue.splice(to, 0, item);
+    if (curId) {
+      const ni = state.driftQueue.findIndex((s) => s.id === curId);
+      if (ni >= 0) state.driftIdx = ni;
+    }
+    if (!state.driftShuffled) state.driftOriginalQueue = [...state.driftQueue];
+    recordDriftProgress();
+    updateDriftUI();
+    renderDriftQueueList();
+  }
+
+  function removeDriftQueueItem(idx) {
+    if (idx < 0 || idx >= state.driftQueue.length) return;
+    if (state.driftQueue.length <= 1) {
+      setMode("window", { skipDefaultTune: true });
+      showToast("Removed last stop — switched to Live mode");
+      return;
+    }
+    const removed = state.driftQueue[idx];
+    state.driftQueue.splice(idx, 1);
+    state.driftOriginalQueue = state.driftOriginalQueue.filter((s) => s.id !== removed.id);
+    if (idx < state.driftIdx) {
+      state.driftIdx--;
+    } else if (idx === state.driftIdx) {
+      state.driftIdx = state.driftIdx % state.driftQueue.length;
+      state.driftElapsed = 0;
+      state.driftHeld = false;
+      tuneStream(state.driftQueue[state.driftIdx], { quiet: false, skipRecent: true, fromDrift: true });
+    }
+    recordDriftProgress();
+    updateDriftUI();
+    renderDriftQueueList();
+  }
+
+  function exportBackupJson() {
+    const payload = {
+      app: "natureflix",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      favorites: [...state.favorites],
+      prefs: state.prefs,
+      mosaicIds: state.mosaicIds,
+      customDrifts: getAllSavedDrifts(),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `natureflix-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("Backup downloaded");
+  }
+
+  async function importBackupJson(file) {
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (!data || typeof data !== "object") throw new Error("Invalid backup file");
+      let favCount = 0;
+      if (Array.isArray(data.favorites)) {
+        state.favorites = new Set(data.favorites.filter((id) => typeof id === "string" && state.byId.has(id)));
+        saveJSON(STORAGE.FAVS, [...state.favorites]);
+        favCount = state.favorites.size;
+      }
+      if (data.prefs && typeof data.prefs === "object") {
+        const clean = { ...DEFAULT_PREFS };
+        for (const k of Object.keys(DEFAULT_PREFS)) {
+          if (typeof data.prefs[k] === typeof DEFAULT_PREFS[k]) clean[k] = data.prefs[k];
+        }
+        state.prefs = clean;
+      }
+      if (Array.isArray(data.mosaicIds)) {
+        const mids = data.mosaicIds.filter((id) => typeof id === "string" && state.byId.has(id)).slice(0, 4);
+        if (mids.length) {
+          while (mids.length < 4) mids.push(mids[0]);
+          state.mosaicIds = mids;
+          saveJSON(STORAGE.MOSAIC, state.mosaicIds);
+        }
+      }
+      let driftCount = 0;
+      if (Array.isArray(data.customDrifts)) {
+        state.customDrifts = data.customDrifts
+          .filter((d) => d && typeof d.name === "string" && Array.isArray(d.stream_ids))
+          .map((d) => ({
+            id: String(d.id || `custom.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 6)}`),
+            name: d.name.trim().slice(0, 60),
+            stream_ids: d.stream_ids.filter((id) => typeof id === "string" && state.byId.has(id)),
+          }))
+          .filter((d) => d.name && d.stream_ids.length)
+          .slice(0, 20);
+        saveJSON(STORAGE.CUSTOM_DRIFTS, state.customDrifts);
+        driftCount = state.customDrifts.length;
+      }
+      applyVisualPrefs();
+      renderWelcomeRealms();
+      renderHomeShelves();
+      renderExpeditions();
+      renderPortalsGrid();
+      updateSettingsStats();
+      showToast(`Imported ${favCount} saved cams & ${driftCount} custom drifts`, 3200);
+    } catch {
+      showToast("Could not import backup — check JSON file format", 3200);
+    }
+  }
+
+  function toggleMuteShortcut() {
+    state.userMuted = !state.userMuted;
+    saveJSON(STORAGE.MUTED, state.userMuted);
+    if (isYtActive()) applyYtAudio();
+    const vid = activeVideoEl();
+    if (vid) vid.muted = state.userMuted;
+    updateAudioUI();
+    showToast(state.userMuted ? "Audio muted" : "Audio unmuted", 1600);
+  }
+
+  function adjustStreamVolume(delta) {
+    const next = Math.max(0, Math.min(1, Math.round((state.userVol + delta) * 10) / 10));
+    state.userVol = next;
+    state.userMuted = next === 0;
+    saveJSON(STORAGE.VOL, next);
+    saveJSON(STORAGE.MUTED, state.userMuted);
+    if (isYtActive()) applyYtAudio();
+    const vid = activeVideoEl();
+    if (vid) {
+      vid.volume = next;
+      vid.muted = state.userMuted;
+    }
+    updateAudioUI();
+    showToast(`Volume ${Math.round(next * 100)}%`, 1200);
   }
 
   function shuffleKeepingFirst(queue, currentId) {
@@ -3749,9 +4069,19 @@
       return;
     }
     $("dq-title").textContent = state.driftTour.name || "Drift Playlist";
-    $("dq-sub").textContent = `Stop ${state.driftIdx + 1} of ${state.driftQueue.length}${state.driftShuffled ? " • Shuffled" : ""}`;
+    const flags = [state.driftShuffled ? "Shuffled" : "", state.prefs.driftSkipNight ? "Skip Night" : ""].filter(Boolean).join(" • ");
+    $("dq-sub").textContent = `Stop ${state.driftIdx + 1} of ${state.driftQueue.length}${flags ? ` • ${flags}` : ""}`;
+    if ($("btn-dq-skip-night")) $("btn-dq-skip-night").classList.toggle("is-active", !!state.prefs.driftSkipNight);
+    const q = (state.driftQueueQuery || "").trim().toLowerCase();
     const now = new Date();
-    listEl.innerHTML = state.driftQueue.map((s, idx) => {
+    const rows = state.driftQueue
+      .map((s, idx) => ({ s, idx }))
+      .filter(({ s }) => !q || `${s.name} ${s.location || ""} ${s.group || ""}`.toLowerCase().includes(q));
+    if (!rows.length) {
+      listEl.innerHTML = `<div class="dq-empty">No stops match "${esc(q)}".</div>`;
+      return;
+    }
+    listEl.innerHTML = rows.map(({ s, idx }) => {
       const active = idx === state.driftIdx;
       const tel = window.ObservatoryMap.getStreamTelemetry(s, now);
       const icon = tel.icon === "moon" ? "☽" : tel.icon === "orbit" ? "◎" : tel.icon === "twilight" ? "◐" : "☀";
@@ -3759,21 +4089,41 @@
       const thumb = s.logo
         ? `<img src="${esc(s.logo)}" alt="" loading="lazy" decoding="async" onerror="this.remove()" />`
         : `<span>${esc(s.group || "")}</span>`;
+      const offTag = isStreamRecentlyOffline(s.id) ? ` <span class="dq-offline-tag">OFFLINE?</span>` : "";
       return (
-        `<button class="dq-item${active ? " is-current" : ""}" data-dq-idx="${idx}" type="button">` +
-          `<span class="dq-num">${num}</span>` +
-          `<span class="dq-thumb">${thumb}</span>` +
-          `<span class="dq-meta">` +
-            `<strong class="dq-name">${esc(s.name)}</strong>` +
-            `<small class="dq-loc">${icon} ${esc(tel.localTime)} • ${esc(s.location || s.group)}</small>` +
-          `</span>` +
-          (active ? `<span class="dq-now">NOW</span>` : "") +
-        `</button>`
+        `<div class="dq-item-wrap">` +
+          `<button class="dq-item${active ? " is-current" : ""}" data-dq-idx="${idx}" type="button">` +
+            `<span class="dq-num">${num}</span>` +
+            `<span class="dq-thumb">${thumb}</span>` +
+            `<span class="dq-meta">` +
+              `<strong class="dq-name">${esc(s.name)}${offTag}</strong>` +
+              `<small class="dq-loc">${icon} ${esc(tel.localTime)} • ${esc(s.location || s.group)}</small>` +
+            `</span>` +
+            (active ? `<span class="dq-now">NOW</span>` : "") +
+          `</button>` +
+          `<div class="dq-item-ops">` +
+            `<button class="dq-op" data-dq-move="${idx}" data-dq-delta="-1" type="button" title="Move up" ${q || idx === 0 ? "disabled" : ""}>↑</button>` +
+            `<button class="dq-op" data-dq-move="${idx}" data-dq-delta="1" type="button" title="Move down" ${q || idx === state.driftQueue.length - 1 ? "disabled" : ""}>↓</button>` +
+            `<button class="dq-op del" data-dq-del="${idx}" type="button" title="Remove from queue">&times;</button>` +
+          `</div>` +
+        `</div>`
       );
     }).join("");
     listEl.querySelectorAll("[data-dq-idx]").forEach((btn) => {
       btn.addEventListener("click", () => {
         jumpToDriftSlot(Number(btn.dataset.dqIdx));
+      });
+    });
+    listEl.querySelectorAll("[data-dq-move]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        moveDriftQueueItem(Number(btn.dataset.dqMove), Number(btn.dataset.dqDelta));
+      });
+    });
+    listEl.querySelectorAll("[data-dq-del]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        removeDriftQueueItem(Number(btn.dataset.dqDel));
       });
     });
   }
@@ -3782,6 +4132,8 @@
     if (!state.driftQueue.length || idx < 0 || idx >= state.driftQueue.length) return;
     state.driftIdx = idx;
     state.driftElapsed = 0;
+    state.driftHeld = false;
+    syncDriftHoldButton();
     recordDriftProgress();
     tuneStream(state.driftQueue[idx], { quiet: false, skipRecent: true, fromDrift: true });
     updateDriftUI();
@@ -3859,6 +4211,8 @@
     state.driftQueue = [];
     state.driftOriginalQueue = [];
     state.driftShuffled = false;
+    state.driftHeld = false;
+    state.driftQueueQuery = "";
     state.driftIdx = 0;
     state.driftElapsed = 0;
     state.driftConsecutiveErrors = 0;
@@ -3866,12 +4220,35 @@
     $("drift-pill").classList.add("hidden");
     syncDriftQueueButtons();
     syncDriftShuffleButtons();
+    syncDriftHoldButton();
   }
 
   function advanceDrift(delta = 1, quiet = false, opts = {}) {
     if (!state.driftQueue.length) return;
-    state.driftIdx = (state.driftIdx + delta + state.driftQueue.length) % state.driftQueue.length;
+    const len = state.driftQueue.length;
+    const step = delta >= 0 ? 1 : -1;
+    let chosen = (state.driftIdx + delta + len) % len;
+    if (len > 1 && (state.prefs.driftSkipNight || state.prefs.driftSkipOffline)) {
+      let skippedNight = 0;
+      let found = -1;
+      for (let i = 1; i <= len; i++) {
+        const candIdx = (state.driftIdx + i * step + len) % len;
+        const cand = state.driftQueue[candIdx];
+        if (state.prefs.driftSkipOffline && isStreamRecentlyOffline(cand.id)) continue;
+        if (state.prefs.driftSkipNight && isStreamCurrentlyNight(cand)) { skippedNight++; continue; }
+        found = candIdx;
+        break;
+      }
+      if (found >= 0) {
+        chosen = found;
+      } else if (state.prefs.driftSkipNight && skippedNight > 0) {
+        showToast("All stops are currently at night — continuing normally", 2400);
+      }
+    }
+    state.driftIdx = chosen;
     state.driftElapsed = 0;
+    state.driftHeld = false;
+    syncDriftHoldButton();
     recordDriftProgress();
     tuneStream(state.driftQueue[state.driftIdx], { quiet, skipRecent: true, fromDrift: true });
     updateDriftUI();
@@ -3896,9 +4273,10 @@
     const sec = rem % 60;
     $("drift-name").textContent = `${state.driftTour.name} (${state.driftIdx + 1}/${state.driftQueue.length})`;
     const paused = isCurrentPaused();
-    const prefix = paused ? "Paused • Next: " : "Next: ";
-    $("drift-next").textContent = `${prefix}${nextS.name} in ${m}:${String(sec).padStart(2, "0")}`;
+    const prefix = state.driftHeld ? "Held • Next: " : paused ? "Paused • Next: " : "Next: ";
+    $("drift-next").textContent = `${prefix}${nextS.name}${state.driftHeld ? "" : ` in ${m}:${String(sec).padStart(2, "0")}`}`;
     syncDriftQueueButtons();
+    syncDriftHoldButton();
     if (state.driftQueueOpen) {
       const items = document.querySelectorAll("#drift-queue-list .dq-item");
       if (items.length !== state.driftQueue.length) {
@@ -4393,6 +4771,7 @@
             `<div class="portal-top">` +
               `<span class="p-badge">${icon} ${esc(tel.localTime)}</span>` +
               `<div class="p-actions">` +
+                (isStreamRecentlyOffline(s.id) ? `<span class="p-offline-badge">OFFLINE?</span>` : "") +
                 `<span class="p-badge">${esc(s.cadence || "24/7")}</span>` +
                 `<button class="p-mini-btn" data-pin="${esc(s.id)}" title="Pin to 2×2 Mosaic Wall">+</button>` +
                 `<button class="p-mini-btn ${isFav ? "fav-on" : ""}" data-fav="${esc(s.id)}" title="Bookmark">★</button>` +
@@ -4749,7 +5128,33 @@
   function renderExpeditions() {
     syncAtlasFooterDrift();
     const grid = $("expedition-grid");
-    grid.innerHTML = state.tours.map((t) => {
+    const customCards = getAllSavedDrifts().map((cd) => {
+      const sampleCams = cd.stream_ids.map((id) => state.byId.get(id)).filter(Boolean).slice(0, 3);
+      const tilesHtml = sampleCams.map((cam) => {
+        const col = realmColor(cam.group);
+        return (
+          `<div class="exp-tile" style="--exp-col:${col}">` +
+            `<span class="exp-tile-label">${esc(cam.name)}</span>` +
+            (cam.logo ? `<img src="${esc(cam.logo)}" alt="" loading="lazy" onload="this.classList.add('loaded')" onerror="this.remove()" />` : "") +
+          `</div>`
+        );
+      }).join("");
+      return (
+        `<article class="exp-card">` +
+          `<div class="exp-collage">${tilesHtml}</div>` +
+          `<div class="exp-body">` +
+            `<div class="exp-tag">SAVED CUSTOM DRIFT • ${cd.stream_ids.length} LIVE CAMERAS</div>` +
+            `<h3>${esc(cd.name)}</h3>` +
+            `<p>Your saved drift playlist.</p>` +
+            `<div class="exp-actions">` +
+              `<button class="cta-primary" data-exp-custom="${esc(cd.id)}">Begin Drift</button>` +
+              `<button class="exp-del-btn" data-exp-del-custom="${esc(cd.id)}" type="button" title="Delete saved drift">Delete</button>` +
+            `</div>` +
+          `</div>` +
+        `</article>`
+      );
+    }).join("");
+    grid.innerHTML = customCards + state.tours.map((t) => {
       const sampleCams = (t.stream_ids || [])
         .map((id) => state.byId.get(id))
         .filter(Boolean)
@@ -4808,6 +5213,8 @@
     if ($("chk-card-badges")) $("chk-card-badges").checked = !!state.prefs.showCardBadges;
     if ($("chk-start-unmuted")) $("chk-start-unmuted").checked = !state.userMuted;
     if ($("chk-drift-skip")) $("chk-drift-skip").checked = !!state.prefs.driftSkipOffline;
+    if ($("chk-drift-skip-night")) $("chk-drift-skip-night").checked = !!state.prefs.driftSkipNight;
+    if ($("btn-dq-skip-night")) $("btn-dq-skip-night").classList.toggle("is-active", !!state.prefs.driftSkipNight);
     if ($("chk-peek-skip")) $("chk-peek-skip").checked = !!state.prefs.peekOnSkip;
     if ($("chk-xray-beta")) $("chk-xray-beta").checked = !!state.prefs.xrayBetaEnabled;
     if ($("chk-xray-autoload")) $("chk-xray-autoload").checked = state.prefs.xrayAutoLoad !== false;
@@ -4853,8 +5260,9 @@
   }
 
   function jumpRandom() {
-    const pool = state.streams.filter((s) => s.cadence === "24/7" && (!state.current || s.id !== state.current.id));
-    const list = pool.length ? pool : state.streams;
+    const base = state.streams.filter((s) => s.cadence === "24/7" && (!state.current || s.id !== state.current.id));
+    const liveOnly = base.filter((s) => !isStreamRecentlyOffline(s.id));
+    const list = liveOnly.length ? liveOnly : (base.length ? base : state.streams);
     if (!list.length) return;
     const pick = list[Math.floor(Math.random() * list.length)];
     showToast(`Portal Jump → ${pick.name}`);
@@ -5287,8 +5695,45 @@
       e.stopPropagation();
       closeDriftQueue();
     });
+    $("btn-drift-hold")?.addEventListener("click", toggleDriftHold);
     $("btn-drift-shuffle")?.addEventListener("click", toggleDriftShuffle);
     $("btn-dq-shuffle")?.addEventListener("click", toggleDriftShuffle);
+    $("btn-dq-save")?.addEventListener("click", saveCurrentDriftAsCustom);
+    $("btn-dq-skip-night")?.addEventListener("click", () => {
+      state.prefs.driftSkipNight = !state.prefs.driftSkipNight;
+      applyVisualPrefs();
+      renderDriftQueueList();
+      showToast(state.prefs.driftSkipNight ? "Skipping outdoor night cams in Drift" : "Night cams included in Drift", 2200);
+    });
+    $("dq-search")?.addEventListener("input", (e) => {
+      state.driftQueueQuery = e.target.value || "";
+      renderDriftQueueList();
+    });
+    $("btn-sleep-badge")?.addEventListener("click", () => setSleepTimer(0));
+    $("btn-pop-shortcuts")?.addEventListener("click", () => togglePopover("shortcuts-modal"));
+    $("btn-export-backup")?.addEventListener("click", exportBackupJson);
+    $("btn-import-backup")?.addEventListener("click", () => $("import-backup-file")?.click());
+    $("import-backup-file")?.addEventListener("change", (e) => {
+      const f = e.target.files?.[0];
+      if (f) importBackupJson(f);
+      e.target.value = "";
+    });
+    $("btn-clear-offline")?.addEventListener("click", () => {
+      const n = state.offlineIds.size;
+      state.offlineIds.clear();
+      renderPortalsGrid();
+      if (state.driftQueueOpen) renderDriftQueueList();
+      showToast(n ? `Cleared ${n} offline flag${n === 1 ? "" : "s"}` : "No offline flags set");
+    });
+    $("seg-sleep")?.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-sleep]");
+      if (b) setSleepTimer(Number(b.dataset.sleep));
+    });
+    $("chk-drift-skip-night")?.addEventListener("change", (e) => {
+      state.prefs.driftSkipNight = e.target.checked;
+      applyVisualPrefs();
+      if (state.driftQueueOpen) renderDriftQueueList();
+    });
     $("btn-drift-queue")?.addEventListener("click", toggleDriftQueue);
     $("btn-dock-queue")?.addEventListener("click", toggleDriftQueue);
     $("btn-dq-close")?.addEventListener("click", () => closeDriftQueue({ restoreFocus: true }));
@@ -5567,6 +6012,19 @@
         const q = cur && cur.group === grp ? [cur, ...rest] : rest;
         closePopovers();
         startCustomDrift(q, `${grp} Drift`, { id: `realm:${grp}`, name: `${grp} Drift` }, { keepPlayingCurrent: !!(cur && cur.group === grp) });
+        return;
+      }
+      const delCustom = e.target.closest("[data-dp-del-custom]");
+      if (delCustom) {
+        e.stopPropagation();
+        deleteCustomDrift(delCustom.dataset.dpDelCustom);
+        return;
+      }
+      const customBtn = e.target.closest("[data-dp-custom]");
+      if (customBtn) {
+        const cd = getAllSavedDrifts().find((x) => x.id === customBtn.dataset.dpCustom);
+        closePopovers();
+        if (cd) startExpedition({ id: cd.id, name: cd.name, stream_ids: cd.stream_ids });
         return;
       }
       const tourBtn = e.target.closest("[data-dp-tour]");
@@ -5861,6 +6319,21 @@
     });
 
     $("expedition-grid").addEventListener("click", (e) => {
+      const delCustom = e.target.closest("[data-exp-del-custom]");
+      if (delCustom) {
+        deleteCustomDrift(delCustom.dataset.expDelCustom);
+        return;
+      }
+      const customBtn = e.target.closest("[data-exp-custom]");
+      if (customBtn) {
+        const cd = getAllSavedDrifts().find((x) => x.id === customBtn.dataset.expCustom);
+        if (cd) {
+          captureWatchOrigin("expeditions", { tourId: cd.id });
+          closeAtlas({ keepSelection: true });
+          startExpedition({ id: cd.id, name: cd.name, stream_ids: cd.stream_ids });
+        }
+        return;
+      }
       const dBtn = e.target.closest("[data-exp-drift]");
       if (dBtn) {
         const t = state.tours.find((x) => x.id === dBtn.dataset.expDrift);
@@ -6058,6 +6531,31 @@
         toggleDriftShuffle();
         return;
       }
+      if ((e.key === "l" || e.key === "L") && state.mode === "drift" && !state.onHome && !state.atlasOpen) {
+        e.preventDefault();
+        toggleDriftHold();
+        return;
+      }
+      if (e.key === "u" || e.key === "U") {
+        e.preventDefault();
+        toggleMuteShortcut();
+        return;
+      }
+      if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        adjustStreamVolume(0.1);
+        return;
+      }
+      if (e.key === "-" || e.key === "_") {
+        e.preventDefault();
+        adjustStreamVolume(-0.1);
+        return;
+      }
+      if (e.key === "?") {
+        e.preventDefault();
+        togglePopover("shortcuts-modal");
+        return;
+      }
       if ((e.key === "q" || e.key === "Q") && state.mode === "drift" && !state.onHome && !state.atlasOpen) {
         e.preventDefault();
         toggleDriftQueue();
@@ -6087,8 +6585,19 @@
         scrollHeroTo(state.heroIdx + 1, true);
       }
     }
+    if (state.sleepEndsAt > 0) {
+      const remMs = state.sleepEndsAt - Date.now();
+      if (remMs <= 0) {
+        triggerSleepExpiry();
+      } else {
+        if (remMs < 10000 && state.prefs.soundscape !== "off") {
+          soundscapes.setVolume(state.prefs.soundscapeVol * Math.max(0, remMs / 10000));
+        }
+        updateSleepUI();
+      }
+    }
     if (state.mode === "drift" && state.driftQueue.length && !state.onHome && !state.atlasOpen) {
-      if (!isCurrentPaused()) {
+      if (!state.driftHeld && !isCurrentPaused()) {
         state.driftElapsed++;
         if (state.driftElapsed >= state.prefs.dwellSec) {
           advanceDrift(1, true);

@@ -94,7 +94,7 @@
               <svg class="ic ic-fs-exit hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
             </button>
             <button class="home-icon-btn" id="btn-home-settings" title="Settings &amp; Home Customization (V)" aria-label="Settings">
-              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
           </div>
         </div>
@@ -155,6 +155,7 @@
             <span class="tel-pill" id="placard-solar">--</span>
             <span class="tel-pill cadence" id="placard-cadence">24/7</span>
             <span class="tel-pill res hidden" id="placard-res"></span>
+            <button class="sleep-badge hidden" id="btn-sleep-badge" type="button" title="Sleep timer active — click to cancel">☽ 15:00</button>
           </div>
           <h2 class="placard-title" id="placard-title">NatureFlix</h2>
           <div class="placard-meta">
@@ -195,6 +196,10 @@
           <div class="drift-next" id="drift-next">Next window soon…</div>
         </div>
         <div class="drift-actions">
+          <button class="drift-skip drift-queue-btn drift-hold-btn" id="btn-drift-hold" type="button" title="Hold on this stop (L)" aria-label="Hold Current Stop" aria-pressed="false">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+            <span>Hold</span>
+          </button>
           <button class="drift-skip drift-queue-btn drift-shuffle-btn" id="btn-drift-shuffle" type="button" title="Toggle Shuffle (S)" aria-label="Shuffle Drift" aria-pressed="false">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
             <span>Shuffle</span>
@@ -273,7 +278,7 @@
             <svg id="ic-vol-off" class="ic hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
           </button>
           <button class="dock-btn" id="btn-visual-pop" title="Settings &amp; Display (V)" aria-label="Settings">
-            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>
           <button class="dock-btn" id="btn-zen" title="Hide Controls / Pure View (Z)" aria-label="Hide Controls">
             <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -466,9 +471,24 @@
               <span><strong>Start Streams Unmuted</strong><small>Play live audio by default when tuning streams</small></span>
               <input type="checkbox" id="chk-start-unmuted" checked />
             </label>
+            <div class="set-group">
+              <div class="set-label">Sleep Timer</div>
+              <div class="seg-row" id="seg-sleep">
+                <button class="seg-btn active" data-sleep="0" type="button">Off</button>
+                <button class="seg-btn" data-sleep="15" type="button">15m</button>
+                <button class="seg-btn" data-sleep="30" type="button">30m</button>
+                <button class="seg-btn" data-sleep="60" type="button">1h</button>
+                <button class="seg-btn" data-sleep="120" type="button">2h</button>
+              </div>
+              <div class="sleep-status-line hidden" id="sleep-status"></div>
+            </div>
             <label class="set-toggle">
               <span><strong>Skip Offline Feeds in Drift</strong><small>Automatically advance past unavailable streams</small></span>
               <input type="checkbox" id="chk-drift-skip" checked />
+            </label>
+            <label class="set-toggle">
+              <span><strong>Skip Night Cams in Drift</strong><small>Pass outdoor cameras currently in darkness (keeps indoor &amp; orbital feeds)</small></span>
+              <input type="checkbox" id="chk-drift-skip-night" />
             </label>
             <label class="set-toggle">
               <span><strong>Corner Card on Up/Down Skip</strong><small>Briefly display stream info when surfing with hidden controls</small></span>
@@ -487,6 +507,7 @@
               <button class="pill-mini" id="btn-pop-map" type="button">World Map</button>
               <button class="pill-mini" id="btn-pop-exp" type="button">Expeditions</button>
               <button class="pill-mini" id="btn-pop-home" type="button">Home Screen</button>
+              <button class="pill-mini" id="btn-pop-shortcuts" type="button">Keyboard Shortcuts (?)</button>
             </div>
           </div>
 
@@ -521,12 +542,49 @@
           <div class="settings-pane hidden" data-spane="data">
             <div class="set-stats" id="settings-stats">NatureFlix (Nat-Flix)</div>
             <div class="pop-action-grid settings-tools-grid">
+              <button class="pill-mini" id="btn-export-backup" type="button">Export Backup (.json)</button>
+              <button class="pill-mini" id="btn-import-backup" type="button">Import Backup (.json)</button>
+              <button class="pill-mini" id="btn-clear-offline" type="button">Clear Offline Flags</button>
               <button class="pill-mini" id="btn-clear-recents" type="button">Clear Keep Watching</button>
               <button class="pill-mini" id="btn-reset-settings" type="button">Reset All Settings</button>
               <button class="pill-mini" id="btn-clear-cache" type="button">Clear Cache &amp; Reload</button>
             </div>
+            <input type="file" id="import-backup-file" accept="application/json,.json" class="hidden" />
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Keyboard Shortcuts Cheatsheet Modal -->
+    <div class="picker-modal hidden" id="shortcuts-modal" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts">
+      <div class="modal-head">
+        <div>
+          <h3>Keyboard Shortcuts</h3>
+          <span class="modal-sub">Press ? anytime while watching to toggle this guide</span>
+        </div>
+        <button class="pop-close-x" data-close-pop aria-label="Close Shortcuts">&times;</button>
+      </div>
+      <div class="shortcuts-grid">
+        <div class="sc-row"><span>Play / Pause</span><kbd>Space</kbd></div>
+        <div class="sc-row"><span>Mute / Unmute</span><kbd>U</kbd></div>
+        <div class="sc-row"><span>Volume Down / Up</span><kbd>- / +</kbd></div>
+        <div class="sc-row"><span>Prev / Next Stream</span><kbd>[ / ]</kbd></div>
+        <div class="sc-row"><span>Random Live Jump</span><kbd>R</kbd></div>
+        <div class="sc-row"><span>Fullscreen App</span><kbd>F</kbd></div>
+        <div class="sc-row"><span>Pure View (Hide HUD)</span><kbd>Z</kbd></div>
+        <div class="sc-row"><span>Home Screen</span><kbd>H</kbd></div>
+        <div class="sc-row"><span>Explore Atlas / Search</span><kbd>E / /</kbd></div>
+        <div class="sc-row"><span>Bookmark Stream</span><kbd>B</kbd></div>
+        <div class="sc-row"><span>Toggle Drift</span><kbd>D</kbd></div>
+        <div class="sc-row"><span>Toggle Mosaic</span><kbd>M</kbd></div>
+        <div class="sc-row"><span>Drift Queue</span><kbd>Q / ←</kbd></div>
+        <div class="sc-row"><span>Shuffle Drift</span><kbd>S</kbd></div>
+        <div class="sc-row"><span>Hold Drift Stop</span><kbd>L</kbd></div>
+        <div class="sc-row"><span>Scene X-Ray (Beta)</span><kbd>X</kbd></div>
+        <div class="sc-row"><span>Audio / Settings</span><kbd>A / V</kbd></div>
+        <div class="sc-row"><span>About Stream</span><kbd>I</kbd></div>
+        <div class="sc-row"><span>Shortcuts Guide</span><kbd>?</kbd></div>
+        <div class="sc-row"><span>Close / Back</span><kbd>Esc</kbd></div>
       </div>
     </div>
 
@@ -692,6 +750,13 @@
             <span>Share</span>
           </button>
           <button class="pop-close-x" id="btn-dq-close" type="button" aria-label="Close Drift Playlist">&times;</button>
+        </div>
+      </div>
+      <div class="dq-tools">
+        <input class="dq-search" id="dq-search" type="search" placeholder="Filter queue stops…" autocomplete="off" />
+        <div class="dq-tool-row">
+          <button class="dq-tool-btn" id="btn-dq-save" type="button" title="Save this queue as a custom drift">+ Save Drift</button>
+          <button class="dq-tool-btn" id="btn-dq-skip-night" type="button" title="Skip outdoor cams currently at night">Skip Night</button>
         </div>
       </div>
       <div class="dq-list" id="drift-queue-list"></div>
