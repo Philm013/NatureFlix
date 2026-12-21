@@ -222,6 +222,10 @@
         <div class="placard-drawer-inner">
           <p id="placard-desc"></p>
           <div class="placard-extra" id="placard-extra"></div>
+          <div class="drawer-lib-actions">
+            <button class="lib-mini-btn" id="btn-drawer-edit-cam" type="button">Edit Stream</button>
+            <button class="lib-mini-btn" id="btn-drawer-hide-cam" type="button">Hide / Remove</button>
+          </div>
         </div>
       </div>
     </header>
@@ -363,6 +367,7 @@
           <button class="settings-tab" data-stab="playback" type="button">Playback &amp; Controls</button>
           <button class="settings-tab" data-stab="tools" type="button">Quick Tools</button>
           <button class="settings-tab" data-stab="beta" type="button">Beta Labs</button>
+          <button class="settings-tab" data-stab="library" type="button">My Library</button>
           <button class="settings-tab" data-stab="data" type="button">Data &amp; About</button>
         </nav>
 
@@ -538,7 +543,12 @@
             </div>
           </div>
 
-          <!-- Sub-section 6: Data & About -->
+          <!-- Sub-section 6: My Library (Local Browser Studio) -->
+          <div class="settings-pane hidden" data-spane="library">
+            <div id="library-studio-root"></div>
+          </div>
+
+          <!-- Sub-section 7: Data & About -->
           <div class="settings-pane hidden" data-spane="data">
             <div class="set-stats" id="settings-stats">NatureFlix (Nat-Flix)</div>
             <div class="pop-action-grid settings-tools-grid">
@@ -787,6 +797,7 @@
   <script src="./world_data.js"></script>
   <script src="./world_map.js"></script>
   <script src="./soundscapes.js"></script>
+  <script src="./library.js"></script>
   <script src="./birdnet_web.js"></script>
   <script src="./xray.js"></script>
   <script src="./app.js"></script>

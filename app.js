@@ -8,6 +8,7 @@
     MOSAIC: "natflix_mosaic_v1",
     PREFS: "natflix_prefs_v1",
     CUSTOM_DRIFTS: "natflix_custom_drifts_v1",
+    LOCAL_LIB: "natflix_local_lib_v1",
     MUTED: "natflix_muted_v1",
     VOL: "natflix_vol_v1",
   };
@@ -58,8 +59,14 @@
 
   const state = {
     streams: [],
+    baseStreams: [],
     byId: new Map(),
     tours: [],
+    baseTours: [],
+    hiddenStreams: [],
+    hiddenTours: [],
+    libStats: { addedStreams: 0, editedStreams: 0, hiddenStreams: 0, editedTours: 0, hiddenTours: 0, customDrifts: 0 },
+    localLib: { addedStreams: [], streamEdits: {}, hiddenStreamIds: [], tourEdits: {}, hiddenTourIds: [] },
     groups: [],
     capabilities: { ytdlp: false, deno: false },
     hasBackend: false,
@@ -487,9 +494,57 @@
     return false;
   }
 
-  // Initialize recents & custom drifts after `state` exists (avoids TDZ when checking state.tours)
+  // Initialize recents, custom drifts & local library after `state` exists (avoids TDZ when checking state.tours)
   state.recents = normalizeRecents(loadJSON(STORAGE.RECENT, []));
   state.customDrifts = Array.isArray(loadJSON(STORAGE.CUSTOM_DRIFTS, [])) ? loadJSON(STORAGE.CUSTOM_DRIFTS, []) : [];
+  state.localLib = window.LocalLibraryUI
+    ? window.LocalLibraryUI._helpers.normalizeLocalLib(loadJSON(STORAGE.LOCAL_LIB, null))
+    : state.localLib;
+
+  function applyLocalCatalog(opts = {}) {
+    if (!window.LocalLibraryUI) return;
+    const merged = window.LocalLibraryUI._helpers.mergeCatalog({
+      baseStreams: state.baseStreams,
+      baseTours: state.baseTours,
+      localLib: state.localLib,
+      customDrifts: state.customDrifts,
+    });
+    state.streams = merged.streams;
+    state.byId = merged.byId;
+    state.tours = merged.tours;
+    state.groups = merged.groups;
+    state.hiddenStreams = merged.hiddenStreams;
+    state.hiddenTours = merged.hiddenTours;
+    state.libStats = merged.stats;
+    if ($("dock-count")) $("dock-count").textContent = String(state.streams.length);
+    if ($("atlas-sub")) $("atlas-sub").textContent = `${state.streams.length} live windows across Earth & Orbit`;
+    if ($("welcome-stats")) $("welcome-stats").textContent = `${state.streams.length} LIVE`;
+    if (opts.skipRender) return;
+    initDefaultMosaicIds();
+    rebuildHeroPicks();
+    if (state.onHome) renderHomeHero(0);
+    renderWelcomeRealms();
+    renderHomeShelves();
+    renderBiomeRibbon();
+    renderPortalsGrid();
+    renderExpeditions();
+    if (state.atlasOpen && state.atlasTab === "map") renderWorldMap();
+    if (state.current) {
+      const updated = state.byId.get(state.current.id);
+      if (updated) {
+        state.current = updated;
+        updatePlacard(updated);
+      } else if (!state.onHome && state.streams.length) {
+        tuneStream(state.streams[0]);
+      }
+    }
+    updateSettingsStats();
+  }
+
+  function saveLocalLibAndRebuild() {
+    saveJSON(STORAGE.LOCAL_LIB, state.localLib);
+    applyLocalCatalog();
+  }
 
   // ---------------------------------------------------------------------------
   // Catalog Bootstrap (Static ./cams.json for GitHub Pages)
@@ -501,21 +556,17 @@
       const resp = await fetch("./cams.json", { cache: "no-store" });
       if (!resp.ok) throw new Error("Catalog HTTP " + resp.status);
       const data = await resp.json();
-      state.streams = data.streams || [];
-      state.tours = data.tours || [];
-      state.groups = data.groups || [];
+      state.baseStreams = data.streams || [];
+      state.baseTours = data.tours || [];
     } catch (err) {
       showToast("Could not load cams.json — check your connection");
       console.error("[natflix] Failed loading ./cams.json:", err);
       return;
     }
 
-    state.byId = new Map(state.streams.map((s) => [s.id, s]));
+    applyLocalCatalog({ skipRender: true });
     state.recents = normalizeRecents(state.recents);
     saveJSON(STORAGE.RECENT, state.recents);
-    $("dock-count").textContent = String(state.streams.length);
-    $("atlas-sub").textContent = `${state.streams.length} live windows across Earth & Orbit`;
-    $("welcome-stats").textContent = `${state.streams.length} LIVE`;
 
     const lastId = loadJSON(STORAGE.LAST, null);
     if (lastId && state.byId.has(lastId)) {
@@ -3094,6 +3145,7 @@
     document.querySelectorAll(".settings-pane").forEach((p) => {
       p.classList.toggle("hidden", p.dataset.spane !== tab);
     });
+    if (tab === "library") window.LocalLibraryUI?.render();
   }
 
   function updateSettingsStats() {
@@ -3904,6 +3956,7 @@
       prefs: state.prefs,
       mosaicIds: state.mosaicIds,
       customDrifts: getAllSavedDrifts(),
+      localLib: state.localLib,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -3957,6 +4010,11 @@
         saveJSON(STORAGE.CUSTOM_DRIFTS, state.customDrifts);
         driftCount = state.customDrifts.length;
       }
+      if (data.localLib && window.LocalLibraryUI) {
+        state.localLib = window.LocalLibraryUI._helpers.normalizeLocalLib(data.localLib);
+        saveJSON(STORAGE.LOCAL_LIB, state.localLib);
+      }
+      applyLocalCatalog({ skipRender: true });
       applyVisualPrefs();
       renderWelcomeRealms();
       renderHomeShelves();
@@ -5148,6 +5206,7 @@
             `<p>Your saved drift playlist.</p>` +
             `<div class="exp-actions">` +
               `<button class="cta-primary" data-exp-custom="${esc(cd.id)}">Begin Drift</button>` +
+              `<button class="cta-glass" data-exp-edit-custom="${esc(cd.id)}" type="button">Edit</button>` +
               `<button class="exp-del-btn" data-exp-del-custom="${esc(cd.id)}" type="button" title="Delete saved drift">Delete</button>` +
             `</div>` +
           `</div>` +
@@ -5179,6 +5238,7 @@
               `<button class="cta-primary" data-exp-drift="${esc(t.id)}">Begin Drift</button>` +
               `<button class="cta-glass" data-exp-mosaic="${esc(t.id)}">Open 4-Cam Wall</button>` +
               `<button class="cta-glass" data-share-tour="${esc(t.id)}" type="button">Share Link</button>` +
+              `<button class="cta-glass" data-exp-edit="${esc(t.id)}" type="button">Edit</button>` +
             `</div>` +
           `</div>` +
         `</article>`
@@ -5671,6 +5731,24 @@
     if ($("btn-mrp-dismiss")) {
       $("btn-mrp-dismiss").addEventListener("click", hideMosaicReadyPrompt);
     }
+    $("btn-drawer-edit-cam")?.addEventListener("click", () => {
+      if (!state.current) return;
+      closePlacardDrawer();
+      window.LocalLibraryUI?.openEditStream(state.current.id);
+    });
+    $("btn-drawer-hide-cam")?.addEventListener("click", () => {
+      if (!state.current) return;
+      const cur = state.current;
+      if (cur._isCustom) {
+        if (!window.confirm(`Delete custom stream "${cur.name}"?`)) return;
+        state.localLib.addedStreams = state.localLib.addedStreams.filter((s) => s.id !== cur.id);
+      } else {
+        if (!state.localLib.hiddenStreamIds.includes(cur.id)) state.localLib.hiddenStreamIds.push(cur.id);
+      }
+      closePlacardDrawer();
+      saveLocalLibAndRebuild();
+      showToast(cur._isCustom ? `Deleted "${cur.name}"` : `Hidden "${cur.name}" — restore anytime in Settings → My Library`, 3200);
+    });
     $("btn-toggle-info").addEventListener("click", () => {
       const open = !$("placard-drawer").classList.toggle("hidden");
       $("btn-toggle-info").classList.toggle("is-open", open);
@@ -6319,6 +6397,16 @@
     });
 
     $("expedition-grid").addEventListener("click", (e) => {
+      const editCustom = e.target.closest("[data-exp-edit-custom]");
+      if (editCustom) {
+        window.LocalLibraryUI?.openEditDrift(editCustom.dataset.expEditCustom, true);
+        return;
+      }
+      const editTour = e.target.closest("[data-exp-edit]");
+      if (editTour) {
+        window.LocalLibraryUI?.openEditDrift(editTour.dataset.expEdit, false);
+        return;
+      }
       const delCustom = e.target.closest("[data-exp-del-custom]");
       if (delCustom) {
         deleteCustomDrift(delCustom.dataset.expDelCustom);
@@ -6610,6 +6698,71 @@
 
 
   bindEvents();
+  if (window.LocalLibraryUI) {
+    window.LocalLibraryUI.init({
+      getLocalLib: () => state.localLib,
+      getBaseStreams: () => state.baseStreams,
+      getBaseTours: () => state.baseTours,
+      getStreams: () => state.streams,
+      getTours: () => state.tours,
+      getHiddenStreams: () => state.hiddenStreams,
+      getHiddenTours: () => state.hiddenTours,
+      getCustomDrifts: () => state.customDrifts,
+      getLibraryStats: () => state.libStats,
+      getById: (id) => state.byId.get(id),
+      isFavorite: (id) => state.favorites.has(id),
+      getFavoritesCount: () => state.favorites.size,
+      setFavorite: (id, on) => {
+        if (on) state.favorites.add(id);
+        else state.favorites.delete(id);
+        saveJSON(STORAGE.FAVS, [...state.favorites]);
+      },
+      toggleFavorite: (id) => toggleFavorite(id),
+      saveLocalLibAndRebuild,
+      saveCustomDrift: (entry) => {
+        const idx = state.customDrifts.findIndex((x) => x.id === entry.id);
+        if (idx >= 0) state.customDrifts[idx] = entry;
+        else state.customDrifts.unshift(entry);
+        state.customDrifts = state.customDrifts.slice(0, 20);
+        saveJSON(STORAGE.CUSTOM_DRIFTS, state.customDrifts);
+        applyLocalCatalog();
+      },
+      deleteCustomDrift: (id) => deleteCustomDrift(id),
+      clearCustomDrifts: () => {
+        state.customDrifts = [];
+        saveJSON(STORAGE.CUSTOM_DRIFTS, []);
+        applyLocalCatalog();
+      },
+      resetLocalLibOnly: () => {
+        state.localLib = window.LocalLibraryUI._helpers.EMPTY_LIB();
+        saveLocalLibAndRebuild();
+      },
+      factoryResetAll: () => {
+        state.localLib = window.LocalLibraryUI._helpers.EMPTY_LIB();
+        state.customDrifts = [];
+        state.favorites = new Set();
+        state.recents = [];
+        state.prefs = { ...DEFAULT_PREFS };
+        state.userMuted = false;
+        state.userVol = 1;
+        state.mosaicIds = [];
+        saveJSON(STORAGE.LOCAL_LIB, state.localLib);
+        saveJSON(STORAGE.CUSTOM_DRIFTS, []);
+        saveJSON(STORAGE.FAVS, []);
+        saveJSON(STORAGE.RECENT, []);
+        saveJSON(STORAGE.MOSAIC, []);
+        saveJSON(STORAGE.MUTED, false);
+        saveJSON(STORAGE.VOL, 1);
+        applyLocalCatalog();
+        applyVisualPrefs();
+      },
+      openSettingsTab: (tab) => {
+        if ($("settings-modal").classList.contains("hidden")) togglePopover("settings-modal");
+        switchSettingsTab(tab);
+      },
+      showToast: (msg, ms) => showToast(msg, ms || 2400),
+    });
+  }
   if (window.XRayUI) {
     window.XRayUI.init({
       isEnabled: () => !!state.prefs.xrayBetaEnabled,
