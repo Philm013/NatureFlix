@@ -127,10 +127,23 @@ body.tone-nightboost .cinema-video { filter: brightness(1.38) contrast(1.14) sat
   z-index: 3;
   background: #000;
 }
-.embed-layer iframe {
+.embed-layer iframe,
+.embed-layer .yt-player-host {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   border: 0;
+}
+.embed-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: transparent;
+  cursor: pointer;
+}
+.mosaic-tile .embed-shield {
+  z-index: 1;
 }
 
 .stage-vignette {
