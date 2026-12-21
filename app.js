@@ -1831,9 +1831,9 @@
     ) {
       slot.el.muted = !!state.userMuted;
       slot.el.volume = state.userVol;
-      slot.el.play().catch(() => {
-        slot.el.muted = true;
-        slot.el.play().catch(() => {});
+      playWithAutoplayFallback(slot.el, () => {
+        updateAudioUI();
+        updatePlayUI();
       });
       updateAudioUI();
       updatePlayUI();
@@ -1853,6 +1853,25 @@
   // ---------------------------------------------------------------------------
   // Stream Playback Engine (Native HLS + Crossfade + Embed Fallback)
   // ---------------------------------------------------------------------------
+  function playWithAutoplayFallback(el, onDone) {
+    if (!el) { if (onDone) onDone(); return; }
+    el.play().then(() => {
+      if (onDone) onDone();
+    }).catch((err) => {
+      // Only mute when the browser genuinely blocks unmuted autoplay (ignore AbortError on fast switches)
+      if (err && err.name === "NotAllowedError" && !state.userMuted && state.userVol > 0) {
+        el.muted = true;
+        el.play().then(() => {
+          if (onDone) onDone();
+        }).catch(() => {
+          if (onDone) onDone();
+        });
+        return;
+      }
+      if (onDone) onDone();
+    });
+  }
+
   function destroySlot(slotKey, opts = {}) {
     const slot = state.slots[slotKey];
     if (slot.hls) {
@@ -1924,6 +1943,24 @@
     } catch {}
   }
 
+  function scheduleYtAutoplayGuard(seq) {
+    clearTimeout(state.ytAutoplayTimer);
+    // Give slow live YouTube streams plenty of time before assuming autoplay was blocked
+    state.ytAutoplayTimer = setTimeout(() => {
+      if (seq !== state.ytSeq || !state.ytPlayer || !state.ytReady) return;
+      try {
+        const ps = state.ytPlayer.getPlayerState();
+        if ((ps === -1 || ps === 5) && !state.userMuted && state.userVol > 0) {
+          state.ytPlayer.mute();
+          state.ytMuted = true;
+          state.ytAutoplayBlocked = true;
+          state.ytPlayer.playVideo();
+          updateAudioUI();
+        }
+      } catch {}
+    }, 5000);
+  }
+
   function sendMosaicYtCmd(iframe, func, args = []) {
     if (!iframe || !iframe.contentWindow) return;
     try {
@@ -1990,19 +2027,7 @@
       hideLoader();
       updatePlayUI();
       updateAudioUI();
-      state.ytAutoplayTimer = setTimeout(() => {
-        if (seq !== state.ytSeq || !state.ytPlayer || !state.ytReady) return;
-        try {
-          const ps = state.ytPlayer.getPlayerState();
-          if (ps !== 1 && ps !== 3 && !state.userMuted) {
-            state.ytPlayer.mute();
-            state.ytMuted = true;
-            state.ytAutoplayBlocked = true;
-            state.ytPlayer.playVideo();
-            updateAudioUI();
-          }
-        } catch {}
-      }, 1400);
+      scheduleYtAutoplayGuard(seq);
       return;
     }
 
@@ -2059,23 +2084,25 @@
             hideLoader();
             updatePlayUI();
             updateAudioUI();
-            state.ytAutoplayTimer = setTimeout(() => {
-              if (seq !== state.ytSeq || !state.ytPlayer || !state.ytReady) return;
-              try {
-                const ps = state.ytPlayer.getPlayerState();
-                if (ps !== 1 && ps !== 3 && !state.userMuted) {
-                  state.ytPlayer.mute();
-                  state.ytMuted = true;
-                  state.ytAutoplayBlocked = true;
-                  state.ytPlayer.playVideo();
-                  updateAudioUI();
-                }
-              } catch {}
-            }, 1400);
+            scheduleYtAutoplayGuard(seq);
+          },
+          onAutoplayBlocked: () => {
+            if (seq !== state.ytSeq || !state.ytPlayer || state.userMuted || state.userVol <= 0) return;
+            clearTimeout(state.ytAutoplayTimer);
+            try {
+              state.ytPlayer.mute();
+              state.ytMuted = true;
+              state.ytAutoplayBlocked = true;
+              state.ytPlayer.playVideo();
+            } catch {}
+            updateAudioUI();
           },
           onStateChange: (ev) => {
             if (seq !== state.ytSeq) return;
             const st = ev.data;
+            if (st === 1 || st === 2 || st === 3 || st === 0) {
+              clearTimeout(state.ytAutoplayTimer);
+            }
             if (st === 1) {
               state.ytPaused = false;
               state.driftConsecutiveErrors = 0;
@@ -2100,6 +2127,7 @@
           },
           onError: (ev) => {
             if (seq !== state.ytSeq || state.onHome || state.mode === "mosaic") return;
+            clearTimeout(state.ytAutoplayTimer);
             markStreamOffline(stream.id, `YouTube error ${ev?.data ?? "?"}`);
             hideLoader();
             if (state.mode === "drift" && !state.onHome && state.prefs.driftSkipOffline) {
@@ -2285,15 +2313,8 @@
       onReady: () => {
         if (seq !== state.tuneSeq || completed) return;
         completed = true;
-        targetSlot.el.play().then(() => {
+        playWithAutoplayFallback(targetSlot.el, () => {
           finishCrossfade(targetKey, prevKey, seq, stream, !!opts.quiet);
-        }).catch(() => {
-          targetSlot.el.muted = true;
-          targetSlot.el.play().then(() => {
-            finishCrossfade(targetKey, prevKey, seq, stream, !!opts.quiet);
-          }).catch(() => {
-            finishCrossfade(targetKey, prevKey, seq, stream, !!opts.quiet);
-          });
         });
       },
       onError: (msg) => {
@@ -6157,6 +6178,23 @@
       }
     });
 
+    // Retry unmuted playback on the next intentional live-view gesture if autoplay temporarily muted it
+    document.addEventListener("click", (e) => {
+      if (state.onHome || state.mode === "mosaic" || state.userMuted || state.userVol <= 0) return;
+      if (e.target.closest?.("#btn-mute, #unmute-pill, #stream-vol, #pop-audio, #settings-modal, #shortcuts-modal, #flag-modal, #drift-queue-panel, #placard-drawer, #xray-panel")) return;
+      if (isYtActive() && state.ytMuted && state.ytAutoplayBlocked) {
+        applyYtAudio();
+        updateAudioUI();
+        return;
+      }
+      const vid = activeVideoEl();
+      if (!isYtActive() && vid && vid.muted && embedLayerEl()?.classList.contains("hidden") !== false) {
+        vid.muted = false;
+        vid.volume = state.userVol || 1;
+        updateAudioUI();
+      }
+    });
+
     document.querySelectorAll(".mode-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const m = btn.dataset.mode;
@@ -7141,5 +7179,6 @@
   }
   syncMosaicSlotIcons();
   initAmbilightLoop();
+  setTimeout(() => ensureYtApi(), 800);
   loadCatalog();
 })();
