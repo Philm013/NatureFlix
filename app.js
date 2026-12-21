@@ -104,6 +104,7 @@
     driftQueue: [],
     driftIdx: 0,
     driftElapsed: 0,
+    driftQueueOpen: false,
     driftPreloadedId: null,
     driftPreloadingId: null,
 
@@ -1091,6 +1092,7 @@
   }
 
   function pausePlaybackForBrowse() {
+    if (state.driftQueueOpen) closeDriftQueue();
     clearTimeout(state.hudTimer);
     clearTimeout(state.peekTimer);
     document.body.classList.remove("hud-hidden", "placard-peek");
@@ -1828,6 +1830,7 @@
     if (!$("settings-modal").classList.contains("hidden")) return { name: "settings", root: $("settings-modal") };
     if (!$("drift-picker").classList.contains("hidden")) return { name: "drift-picker", root: $("drift-picker") };
     if (!$("mosaic-builder").classList.contains("hidden")) return { name: "mosaic-builder", root: $("mosaic-builder") };
+    if (state.driftQueueOpen && !$("drift-queue-panel")?.classList.contains("hidden")) return { name: "drift-queue", root: $("drift-queue-panel") };
     if (state.atlasOpen) {
       return { name: "atlas", root: $("atlas") };
     }
@@ -1890,6 +1893,7 @@
       "btn-play": isCurrentPaused() ? "Play" : "Pause",
       "btn-next": "Next Stream",
       "btn-random": "Surprise Jump",
+      "btn-dock-queue": "Drift Playlist",
       "btn-audio-pop": "Audio & Soundscapes",
       "btn-visual-pop": "Settings",
       "btn-zen": "Hide Controls",
@@ -2139,6 +2143,7 @@
     ].filter((el) => el && isElemFocusable(el));
     if (topItems.length) rows.push({ key: "live:top", items: topItems });
     const driftItems = [
+      $("btn-drift-queue"),
       $("btn-drift-skip"),
       $("btn-drift-stop"),
     ].filter((el) => el && isElemFocusable(el));
@@ -2505,6 +2510,10 @@
         return true;
       }
     }
+    if (state.driftQueueOpen) {
+      closeDriftQueue({ restoreFocus: true });
+      return true;
+    }
     if (state.atlasOpen) {
       closeAtlas();
       return true;
@@ -2666,10 +2675,10 @@
     const isPlayingWindow = !!(state.current && (embedActive || (vid && !vid.paused)));
     const isActiveMosaic = state.mode === "mosaic";
     const prefSec = typeof state.prefs.hudTimeoutSec === "number" ? state.prefs.hudTimeoutSec : 7;
-    if (autoHide && prefSec > 0 && !state.atlasOpen && !state.onHome && !window.XRayUI?.isOpen() && (isActiveMosaic || isPlayingWindow)) {
+    if (autoHide && prefSec > 0 && !state.atlasOpen && !state.onHome && !state.driftQueueOpen && !window.XRayUI?.isOpen() && (isActiveMosaic || isPlayingWindow)) {
       const delay = prefSec * 1000;
       state.hudTimer = setTimeout(() => {
-        if (!state.atlasOpen && !anyPopoverOpen() && !state.onHome && !window.XRayUI?.isOpen()) {
+        if (!state.atlasOpen && !anyPopoverOpen() && !state.onHome && !state.driftQueueOpen && !window.XRayUI?.isOpen()) {
           hideHud();
         }
       }, delay);
@@ -3298,11 +3307,136 @@
     }
   }
 
+  function syncDriftQueueButtons() {
+    const inDrift = state.mode === "drift" && state.driftQueue.length > 0;
+    const dockBtn = $("btn-dock-queue");
+    const pillBtn = $("btn-drift-queue");
+    if (dockBtn) {
+      dockBtn.classList.toggle("hidden", !inDrift);
+      dockBtn.classList.toggle("is-open", !!(inDrift && state.driftQueueOpen));
+      dockBtn.setAttribute("aria-expanded", inDrift && state.driftQueueOpen ? "true" : "false");
+    }
+    if (pillBtn) {
+      pillBtn.classList.toggle("is-open", !!(inDrift && state.driftQueueOpen));
+      pillBtn.setAttribute("aria-expanded", inDrift && state.driftQueueOpen ? "true" : "false");
+    }
+  }
+
+  function renderDriftQueueList() {
+    const listEl = $("drift-queue-list");
+    if (!listEl) return;
+    if (!state.driftTour || !state.driftQueue.length) {
+      listEl.innerHTML = `<div class="dq-empty">Start a Drift expedition to view its playlist.</div>`;
+      return;
+    }
+    $("dq-title").textContent = state.driftTour.name || "Drift Playlist";
+    $("dq-sub").textContent = `Stop ${state.driftIdx + 1} of ${state.driftQueue.length}`;
+    const now = new Date();
+    listEl.innerHTML = state.driftQueue.map((s, idx) => {
+      const active = idx === state.driftIdx;
+      const tel = window.ObservatoryMap.getStreamTelemetry(s, now);
+      const icon = tel.icon === "moon" ? "☽" : tel.icon === "orbit" ? "◎" : tel.icon === "twilight" ? "◐" : "☀";
+      const num = String(idx + 1).padStart(2, "0");
+      const thumb = s.logo
+        ? `<img src="${esc(s.logo)}" alt="" loading="lazy" decoding="async" onerror="this.remove()" />`
+        : `<span>${esc(s.group || "")}</span>`;
+      return (
+        `<button class="dq-item${active ? " is-current" : ""}" data-dq-idx="${idx}" type="button">` +
+          `<span class="dq-num">${num}</span>` +
+          `<span class="dq-thumb">${thumb}</span>` +
+          `<span class="dq-meta">` +
+            `<strong class="dq-name">${esc(s.name)}</strong>` +
+            `<small class="dq-loc">${icon} ${esc(tel.localTime)} • ${esc(s.location || s.group)}</small>` +
+          `</span>` +
+          (active ? `<span class="dq-now">NOW</span>` : "") +
+        `</button>`
+      );
+    }).join("");
+    listEl.querySelectorAll("[data-dq-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        jumpToDriftSlot(Number(btn.dataset.dqIdx));
+      });
+    });
+  }
+
+  function jumpToDriftSlot(idx) {
+    if (!state.driftQueue.length || idx < 0 || idx >= state.driftQueue.length) return;
+    state.driftIdx = idx;
+    state.driftElapsed = 0;
+    recordDriftProgress();
+    tuneStream(state.driftQueue[idx], { quiet: false, skipRecent: true });
+    updateDriftUI();
+    renderDriftQueueList();
+    if (isRemoteMode() || window.innerWidth < 760) {
+      closeDriftQueue();
+    } else {
+      const cur = document.querySelector("#drift-queue-list .dq-item.is-current");
+      cur?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }
+
+  function openDriftQueue() {
+    if (state.mode !== "drift" || !state.driftQueue.length) {
+      showToast("Start a Drift first to open its playlist");
+      return false;
+    }
+    if (window.innerWidth < 900 && window.XRayUI?.isOpen()) {
+      window.XRayUI.close();
+    }
+    if (state.zen) toggleZen(false);
+    clearTimeout(state.hudTimer);
+    document.body.classList.remove("hud-hidden", "placard-peek");
+    state.driftQueueOpen = true;
+    const panel = $("drift-queue-panel");
+    if (panel) {
+      panel.classList.remove("hidden");
+      requestAnimationFrame(() => panel.classList.add("is-open"));
+    }
+    document.body.classList.add("drift-queue-open");
+    renderDriftQueueList();
+    syncDriftQueueButtons();
+    requestAnimationFrame(() => {
+      const cur = document.querySelector("#drift-queue-list .dq-item.is-current");
+      if (cur) {
+        cur.scrollIntoView({ block: "center", behavior: "auto" });
+        if (isRemoteMode()) setTvFocus(cur, { scroll: false });
+      }
+    });
+    return true;
+  }
+
+  function closeDriftQueue(opts = {}) {
+    if (!state.driftQueueOpen) return false;
+    state.driftQueueOpen = false;
+    const panel = $("drift-queue-panel");
+    if (panel) {
+      panel.classList.remove("is-open");
+      setTimeout(() => {
+        if (!state.driftQueueOpen) panel.classList.add("hidden");
+      }, 240);
+    }
+    document.body.classList.remove("drift-queue-open");
+    syncDriftQueueButtons();
+    if (!state.onHome && !state.atlasOpen) showHud(true);
+    if (opts.restoreFocus && isRemoteMode()) {
+      const target = isElemFocusable($("btn-drift-queue")) ? $("btn-drift-queue") : $("btn-dock-queue");
+      if (target && isElemFocusable(target)) setTvFocus(target, { scroll: false });
+    }
+    return true;
+  }
+
+  function toggleDriftQueue() {
+    if (state.driftQueueOpen) closeDriftQueue();
+    else openDriftQueue();
+  }
+
   function stopDrift() {
     state.driftTour = null;
     state.driftQueue = [];
     state.driftElapsed = 0;
+    closeDriftQueue();
     $("drift-pill").classList.add("hidden");
+    syncDriftQueueButtons();
   }
 
   function advanceDrift(delta = 1, quiet = false, opts = {}) {
@@ -3335,6 +3469,28 @@
     const paused = activeVideoEl()?.paused;
     const prefix = paused ? "Paused • Next: " : "Next: ";
     $("drift-next").textContent = `${prefix}${nextS.name} in ${m}:${String(sec).padStart(2, "0")}`;
+    syncDriftQueueButtons();
+    if (state.driftQueueOpen) {
+      const items = document.querySelectorAll("#drift-queue-list .dq-item");
+      if (items.length !== state.driftQueue.length) {
+        renderDriftQueueList();
+      } else {
+        $("dq-sub").textContent = `Stop ${state.driftIdx + 1} of ${state.driftQueue.length}`;
+        items.forEach((el, i) => {
+          const isCur = i === state.driftIdx;
+          el.classList.toggle("is-current", isCur);
+          const tag = el.querySelector(".dq-now");
+          if (isCur && !tag) {
+            const sp = document.createElement("span");
+            sp.className = "dq-now";
+            sp.textContent = "NOW";
+            el.appendChild(sp);
+          } else if (!isCur && tag) {
+            tag.remove();
+          }
+        });
+      }
+    }
   }
 
   function recordCurrentMosaic(nameOverride) {
@@ -3635,6 +3791,7 @@
   // Atlas Overlay (Portals Gallery + Interactive Map + Expeditions)
   // ---------------------------------------------------------------------------
   function openAtlas(tab, opts = {}) {
+    if (state.driftQueueOpen) closeDriftQueue();
     if (!opts.preserveOrigin) {
       state.atlasOpenedFromHome = !!state.onHome;
       state.lastAtlasTrigger = state.tvFocusEl || document.activeElement;
@@ -4670,6 +4827,9 @@
     });
     $("btn-drift-skip").addEventListener("click", () => advanceDrift(1, false, { focusSkip: true }));
     $("btn-drift-stop").addEventListener("click", () => setMode("window", { skipDefaultTune: true }));
+    $("btn-drift-queue")?.addEventListener("click", toggleDriftQueue);
+    $("btn-dock-queue")?.addEventListener("click", toggleDriftQueue);
+    $("btn-dq-close")?.addEventListener("click", () => closeDriftQueue({ restoreFocus: true }));
 
     $("unmute-pill").addEventListener("click", (e) => {
       const vid = activeVideoEl();
@@ -5373,9 +5533,17 @@
             stepStream(-1, { quiet: true });
             return;
           }
+          if (e.key === "ArrowLeft" && state.mode === "drift" && state.driftQueue.length) {
+            openDriftQueue();
+            return;
+          }
           showHud(true);
           const def = defaultFocusForScope(scope);
           if (def) setTvFocus(def, { scroll: false });
+          return;
+        }
+        if (scope.name === "drift-queue" && e.key === "ArrowRight") {
+          closeDriftQueue({ restoreFocus: true });
           return;
         }
 
@@ -5413,6 +5581,11 @@
       if (e.key === "f" || e.key === "F") { e.preventDefault(); toggleAppFullscreen(); return; }
       if (e.key === "b" || e.key === "B") { e.preventDefault(); state.current && toggleFavorite(state.current.id); return; }
       if (e.key === "i" || e.key === "I") { e.preventDefault(); $("placard-drawer").classList.toggle("hidden"); showHud(true); return; }
+      if ((e.key === "q" || e.key === "Q") && state.mode === "drift" && !state.onHome && !state.atlasOpen) {
+        e.preventDefault();
+        toggleDriftQueue();
+        return;
+      }
       if ((e.key === "x" || e.key === "X") && state.prefs.xrayBetaEnabled && !state.onHome && !state.atlasOpen) {
         e.preventDefault();
         window.XRayUI?.toggle();

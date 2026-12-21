@@ -191,6 +191,10 @@
           <div class="drift-next" id="drift-next">Next window soon…</div>
         </div>
         <div class="drift-actions">
+          <button class="drift-skip drift-queue-btn" id="btn-drift-queue" type="button" title="Open Drift Playlist (Q)" aria-label="Drift Playlist" aria-expanded="false" aria-controls="drift-queue-panel">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1.2" fill="currentColor"/><circle cx="4" cy="12" r="1.2" fill="currentColor"/><circle cx="4" cy="18" r="1.2" fill="currentColor"/></svg>
+            <span>Queue</span>
+          </button>
           <button class="drift-skip" id="btn-drift-skip" type="button" title="Skip to next in expedition">Next ›</button>
           <button class="drift-stop" id="btn-drift-stop" type="button" title="Stop Drift" aria-label="Stop Drift">&times;</button>
         </div>
@@ -245,6 +249,9 @@
           </button>
           <button class="dock-btn" id="btn-random" title="Surprise Portal Jump (R)" aria-label="Random Live Stream">
             <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2z"/><circle cx="19" cy="19" r="1.5" fill="currentColor"/><circle cx="5" cy="18" r="1" fill="currentColor"/></svg>
+          </button>
+          <button class="dock-btn hidden" id="btn-dock-queue" type="button" title="Drift Playlist (Q)" aria-label="Drift Playlist" aria-expanded="false" aria-controls="drift-queue-panel">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><line x1="9" y1="6" x2="20" y2="6"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="18" x2="20" y2="18"/><circle cx="4.5" cy="6" r="1.3" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="4.5" cy="18" r="1.3" fill="currentColor" stroke="none"/></svg>
           </button>
 
           <span class="dock-sep hide-sm"></span>
@@ -653,6 +660,19 @@
         </div>
       </div>
     </aside>
+    <!-- Translucent Slide-Out Drift Queue Playlist Drawer -->
+    <aside id="drift-queue-panel" class="drift-queue-panel hidden" role="dialog" aria-modal="false" aria-label="Drift Playlist">
+      <div class="dq-head">
+        <div class="dq-title-wrap">
+          <div class="dq-eyebrow">DRIFT PLAYLIST</div>
+          <h3 class="dq-title" id="dq-title">World Drift</h3>
+          <div class="dq-sub" id="dq-sub">0 stops</div>
+        </div>
+        <button class="pop-close-x" id="btn-dq-close" type="button" aria-label="Close Drift Playlist">&times;</button>
+      </div>
+      <div class="dq-list" id="drift-queue-list"></div>
+    </aside>
+
     <!-- Scene X-Ray (Beta) Overlay Panel (Amazon X-Ray style) -->
     <aside id="xray-panel" class="xray-panel hidden" role="complementary" aria-label="Scene X-Ray"></aside>
 
