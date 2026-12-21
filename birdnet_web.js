@@ -554,8 +554,14 @@ window.BirdNetWeb = (() => {
         if (!navigator.mediaDevices?.getDisplayMedia) {
           throw new Error("Tab Audio Share is not supported in this browser (try Chrome or Edge desktop).");
         }
-        onStatus?.({ state: "prompt", label: "Pick this tab & check 'Share tab audio'…" });
-        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        onStatus?.({ state: "prompt", label: "Allow sharing this tab & keep 'Share tab audio' checked…" });
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: true,
+          // Chrome hides the current tab by default (selfBrowserSurface: "exclude")
+          preferCurrentTab: true,
+          selfBrowserSurface: "include",
+        });
         stream.getVideoTracks().forEach((t) => { try { t.stop(); } catch {} });
         const audioTracks = stream.getAudioTracks();
         if (!audioTracks.length) {
