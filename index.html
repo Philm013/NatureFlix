@@ -114,7 +114,11 @@
 
       <div class="home-shell">
         <!-- Category Filter Ribbon -->
-        <nav class="welcome-realms" id="welcome-realms" aria-label="Browse Categories"></nav>
+        <div class="filter-rail-wrap" id="wrap-welcome-realms">
+          <button class="filter-scroll-btn prev" data-filter-scroll="-1" type="button" tabindex="-1" aria-label="Scroll categories left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>
+          <nav class="welcome-realms" id="welcome-realms" aria-label="Browse Categories"></nav>
+          <button class="filter-scroll-btn next" data-filter-scroll="1" type="button" tabindex="-1" aria-label="Scroll categories right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>
+        </div>
 
         <!-- Stacked Netflix-Style Swipeable Category Rows (or Filtered Grid) -->
         <div class="home-shelves" id="home-shelves"></div>
@@ -176,6 +180,9 @@
           <button class="glass-round" id="btn-share" title="Share Stream Link" aria-label="Share Stream">
             <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
           </button>
+          <button class="glass-round" id="btn-flag-stream" title="Flag Stream (Highlight Reel / Offline / Broken) (G)" aria-label="Flag Stream">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+          </button>
           <button class="glass-round" id="btn-fav" title="Bookmark Stream (B)" aria-label="Bookmark">
             <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
           </button>
@@ -224,6 +231,7 @@
           <div class="placard-extra" id="placard-extra"></div>
           <div class="drawer-lib-actions">
             <button class="lib-mini-btn" id="btn-drawer-edit-cam" type="button">Edit Stream</button>
+            <button class="lib-mini-btn" id="btn-drawer-flag-cam" type="button">Flag Reel / Offline</button>
             <button class="lib-mini-btn" id="btn-drawer-hide-cam" type="button">Hide / Remove</button>
           </div>
         </div>
@@ -585,6 +593,7 @@
         <div class="sc-row"><span>Home Screen</span><kbd>H</kbd></div>
         <div class="sc-row"><span>Explore Atlas / Search</span><kbd>E / /</kbd></div>
         <div class="sc-row"><span>Bookmark Stream</span><kbd>B</kbd></div>
+        <div class="sc-row"><span>Flag Reel / Offline</span><kbd>G</kbd></div>
         <div class="sc-row"><span>Toggle Drift</span><kbd>D</kbd></div>
         <div class="sc-row"><span>Toggle Mosaic</span><kbd>M</kbd></div>
         <div class="sc-row"><span>Drift Queue</span><kbd>Q / ←</kbd></div>
@@ -595,6 +604,37 @@
         <div class="sc-row"><span>About Stream</span><kbd>I</kbd></div>
         <div class="sc-row"><span>Shortcuts Guide</span><kbd>?</kbd></div>
         <div class="sc-row"><span>Close / Back</span><kbd>Esc</kbd></div>
+      </div>
+    </div>
+
+    <!-- Flag Stream Modal (Highlight Reel / Placeholder / Broken) -->
+    <div class="picker-modal hidden" id="flag-modal" role="dialog" aria-modal="true" aria-label="Flag Stream Issue">
+      <div class="modal-head">
+        <div>
+          <h3>Flag Stream</h3>
+          <span class="modal-sub" id="flag-modal-sub">Track highlight reels, placeholder cards, or dead feeds</span>
+        </div>
+        <button class="pop-close-x" data-close-pop aria-label="Close Flag Dialog">&times;</button>
+      </div>
+      <div class="flag-reasons-grid">
+        <button class="flag-reason-btn" data-flag-reason="highlight" type="button">
+          <strong>Highlight Reel</strong>
+          <small>Active stream playing a looping replay or highlights clip</small>
+        </button>
+        <button class="flag-reason-btn" data-flag-reason="placeholder" type="button">
+          <strong>Placeholder / Offline Screen</strong>
+          <small>&ldquo;Be right back&rdquo;, static slate, or offline card</small>
+        </button>
+        <button class="flag-reason-btn" data-flag-reason="broken" type="button">
+          <strong>Broken / Dead Feed</strong>
+          <small>Black screen, wrong video, or refuses to play</small>
+        </button>
+      </div>
+      <input class="lib-input" id="flag-note-input" type="text" maxlength="120" placeholder="Optional note (e.g. replays started after dark)" />
+      <label class="set-toggle sm" style="margin-top:8px"><span>Also hide from catalog</span><input type="checkbox" id="chk-flag-hide" /></label>
+      <div class="lib-actions" style="margin-top:10px">
+        <button class="lib-danger-btn hidden" id="btn-flag-clear" type="button">Clear Flag</button>
+        <button class="lib-mini-btn" id="btn-flag-review" type="button">Review All Flagged</button>
       </div>
     </div>
 
@@ -704,18 +744,27 @@
 
         <!-- Portals Filter Strip -->
         <div class="atlas-filters" id="atlas-filters">
-          <div class="biome-ribbon" id="biome-ribbon"></div>
-          <div class="solar-filters">
-            <button class="solar-pill active" data-solar="all">All</button>
-            <button class="solar-pill" data-solar="day">☀ Sunlit</button>
-            <button class="solar-pill" data-solar="night">☽ Night</button>
-            <button class="solar-pill" data-solar="fav">★ Saved</button>
-            <label class="only24-check">
-              <input type="checkbox" id="chk-24x7" />
-              <span>24/7 Only</span>
-            </label>
-            <button class="atlas-drift-btn hidden" id="btn-atlas-drift" type="button" title="Start a drift with all cameras in this view">▶ Drift All</button>
-            <span class="filter-result-count" id="filter-result-count"></span>
+          <div class="filter-rail-wrap" id="wrap-biome-ribbon">
+            <button class="filter-scroll-btn prev" data-filter-scroll="-1" type="button" tabindex="-1" aria-label="Scroll groups left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>
+            <div class="biome-ribbon" id="biome-ribbon"></div>
+            <button class="filter-scroll-btn next" data-filter-scroll="1" type="button" tabindex="-1" aria-label="Scroll groups right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>
+          </div>
+          <div class="filter-rail-wrap" id="wrap-solar-filters">
+            <button class="filter-scroll-btn prev" data-filter-scroll="-1" type="button" tabindex="-1" aria-label="Scroll filters left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>
+            <div class="solar-filters">
+              <button class="solar-pill active" data-solar="all">All</button>
+              <button class="solar-pill" data-solar="day">☀ Sunlit</button>
+              <button class="solar-pill" data-solar="night">☽ Night</button>
+              <button class="solar-pill" data-solar="fav">★ Saved</button>
+              <button class="solar-pill" data-solar="flagged">⚑ Flagged</button>
+              <label class="only24-check">
+                <input type="checkbox" id="chk-24x7" />
+                <span>24/7 Only</span>
+              </label>
+              <button class="atlas-drift-btn hidden" id="btn-atlas-drift" type="button" title="Start a drift with all cameras in this view">▶ Drift All</button>
+              <span class="filter-result-count" id="filter-result-count"></span>
+            </div>
+            <button class="filter-scroll-btn next" data-filter-scroll="1" type="button" tabindex="-1" aria-label="Scroll filters right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>
           </div>
         </div>
 

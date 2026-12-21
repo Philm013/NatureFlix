@@ -9,6 +9,7 @@
     PREFS: "natflix_prefs_v1",
     CUSTOM_DRIFTS: "natflix_custom_drifts_v1",
     LOCAL_LIB: "natflix_local_lib_v1",
+    STREAM_FLAGS: "natflix_stream_flags_v1",
     MUTED: "natflix_muted_v1",
     VOL: "natflix_vol_v1",
   };
@@ -51,6 +52,7 @@
     hudTimeoutSec: 7,
     driftSkipOffline: true,
     driftSkipNight: false,
+    skipFlaggedInDrift: true,
     peekOnSkip: true,
     uiModeOverride: "auto", // auto | tv | standard
     xrayBetaEnabled: false,
@@ -127,6 +129,8 @@
     sleepEndsAt: 0,
     sleepMinutes: 0,
     offlineIds: new Map(),
+    flaggedStreams: {},
+    flagTargetId: null,
 
     // Home Media Hub state
     heroPicks: [],
@@ -500,6 +504,105 @@
   state.localLib = window.LocalLibraryUI
     ? window.LocalLibraryUI._helpers.normalizeLocalLib(loadJSON(STORAGE.LOCAL_LIB, null))
     : state.localLib;
+  const rawFlags = loadJSON(STORAGE.STREAM_FLAGS, {});
+  state.flaggedStreams = (rawFlags && typeof rawFlags === "object" && !Array.isArray(rawFlags)) ? rawFlags : {};
+
+  function getFlagBadgeLabel(flag) {
+    if (!flag) return "";
+    return flag.reason === "highlight" ? "REEL" : flag.reason === "placeholder" ? "OFFLINE" : "BROKEN";
+  }
+
+  function syncFlagButton() {
+    const curFlag = state.current ? state.flaggedStreams[state.current.id] : null;
+    const btn = $("btn-flag-stream");
+    if (btn) {
+      btn.classList.toggle("is-flagged", !!curFlag);
+      btn.title = curFlag
+        ? `Flagged (${getFlagBadgeLabel(curFlag)}) — click to edit/clear (G)`
+        : "Flag Stream (Highlight Reel / Offline / Broken) (G)";
+    }
+    const db = $("btn-drawer-flag-cam");
+    if (db) db.textContent = curFlag ? `Flagged: ${getFlagBadgeLabel(curFlag)}` : "Flag Reel / Offline";
+  }
+
+  function openFlagModal(streamId) {
+    const s = streamId ? state.byId.get(streamId) : state.current;
+    if (!s) return;
+    state.flagTargetId = s.id;
+    const cur = state.flaggedStreams[s.id] || null;
+    if ($("flag-modal-sub")) $("flag-modal-sub").textContent = s.name;
+    if ($("flag-note-input")) $("flag-note-input").value = cur?.note || "";
+    if ($("chk-flag-hide")) $("chk-flag-hide").checked = false;
+    document.querySelectorAll("#flag-modal [data-flag-reason]").forEach((b) => {
+      b.classList.toggle("is-active", !!(cur && cur.reason === b.dataset.flagReason));
+    });
+    if ($("btn-flag-clear")) $("btn-flag-clear").classList.toggle("hidden", !cur);
+    closePopovers();
+    $("flag-modal")?.classList.remove("hidden");
+    $("pop-backdrop")?.classList.remove("hidden");
+  }
+
+  function saveStreamFlag(id, reason, note = "", alsoHide = false) {
+    const s = state.byId.get(id);
+    if (!id) return;
+    state.flaggedStreams[id] = {
+      reason: ["highlight", "placeholder", "broken"].includes(reason) ? reason : "placeholder",
+      note: String(note || "").trim().slice(0, 120),
+      ts: Date.now(),
+      name: s?.name || id,
+    };
+    saveJSON(STORAGE.STREAM_FLAGS, state.flaggedStreams);
+    if (alsoHide && s) {
+      if (s._isCustom) {
+        state.localLib.addedStreams = state.localLib.addedStreams.filter((x) => x.id !== id);
+      } else if (!state.localLib.hiddenStreamIds.includes(id)) {
+        state.localLib.hiddenStreamIds.push(id);
+      }
+      saveLocalLibAndRebuild();
+    } else {
+      syncFlagButton();
+      renderPortalsGrid();
+      if (state.driftQueueOpen) renderDriftQueueList();
+    }
+    showToast(`Flagged "${s?.name || id}" as ${getFlagBadgeLabel(state.flaggedStreams[id])}`, 2400);
+  }
+
+  function clearStreamFlag(id) {
+    if (!state.flaggedStreams[id]) return;
+    delete state.flaggedStreams[id];
+    saveJSON(STORAGE.STREAM_FLAGS, state.flaggedStreams);
+    syncFlagButton();
+    renderPortalsGrid();
+    if (state.driftQueueOpen) renderDriftQueueList();
+    showToast("Flag cleared — back in rotation", 2000);
+  }
+
+  function getAllFlaggedList() {
+    return Object.entries(state.flaggedStreams)
+      .map(([id, f]) => ({ id, ...f }))
+      .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  }
+
+  function syncRailWrap(wrap) {
+    if (!wrap) return;
+    const scroller = wrap.querySelector(".media-rail, .welcome-realms, .biome-ribbon, .solar-filters");
+    if (!scroller) return;
+    const maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+    const noOverflow = maxScroll <= 4;
+    const atStart = noOverflow || scroller.scrollLeft <= 2;
+    const atEnd = noOverflow || scroller.scrollLeft >= maxScroll - 2;
+    wrap.classList.toggle("no-overflow", noOverflow);
+    wrap.classList.toggle("is-at-start", atStart);
+    wrap.classList.toggle("is-at-end", atEnd);
+    if (wrap.classList.contains("filter-rail-wrap")) {
+      wrap.classList.toggle("has-left-fade", !noOverflow && !atStart);
+      wrap.classList.toggle("has-right-fade", !noOverflow && !atEnd);
+    }
+  }
+
+  function syncAllRailButtons() {
+    document.querySelectorAll(".rail-wrap, .filter-rail-wrap").forEach(syncRailWrap);
+  }
 
   function applyLocalCatalog(opts = {}) {
     if (!window.LocalLibraryUI) return;
@@ -1140,6 +1243,7 @@
     if (state.solarFilter === "day") parts.push("Sunlit");
     else if (state.solarFilter === "night") parts.push("Night");
     else if (state.solarFilter === "fav") parts.push("Saved");
+    else if (state.solarFilter === "flagged") parts.push("Flagged");
     if (state.only24x7) parts.push("24/7");
     const grp = state.selectedGroup !== "ALL" ? state.selectedGroup : "";
     const q = state.search.trim();
@@ -1177,9 +1281,9 @@
           (driftBtn ? `<div class="shelf-actions">${driftBtn}</div>` : "") +
         `</div>` +
         `<div class="rail-wrap">` +
-          `<button class="rail-paddle prev" data-rail-scroll="-1" type="button" aria-label="Scroll left">‹</button>` +
+          `<button class="rail-paddle prev" data-rail-scroll="-1" type="button" tabindex="-1" aria-label="Scroll left"><span class="rail-paddle-cap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></span></button>` +
           `<div class="media-rail ${isRanked ? "rail-top10" : ""}" ${rowId ? `id="${esc(rowId)}"` : ""}>${cardsHtml}</div>` +
-          `<button class="rail-paddle next" data-rail-scroll="1" type="button" aria-label="Scroll right">›</button>` +
+          `<button class="rail-paddle next" data-rail-scroll="1" type="button" tabindex="-1" aria-label="Scroll right"><span class="rail-paddle-cap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span></button>` +
         `</div>` +
       `</section>`
     );
@@ -1345,9 +1449,9 @@
             `<div class="shelf-title-wrap"><h2 class="shelf-title">Curated Expeditions</h2></div>` +
           `</div>` +
           `<div class="rail-wrap">` +
-            `<button class="rail-paddle prev" data-rail-scroll="-1" type="button" aria-label="Scroll left">‹</button>` +
+            `<button class="rail-paddle prev" data-rail-scroll="-1" type="button" tabindex="-1" aria-label="Scroll left"><span class="rail-paddle-cap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></span></button>` +
             `<div class="media-rail rail-exp" id="home-exp-rail">${expCards}</div>` +
-            `<button class="rail-paddle next" data-rail-scroll="1" type="button" aria-label="Scroll right">›</button>` +
+            `<button class="rail-paddle next" data-rail-scroll="1" type="button" tabindex="-1" aria-label="Scroll right"><span class="rail-paddle-cap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span></button>` +
           `</div>` +
         `</section>`
       );
@@ -1400,6 +1504,7 @@
 
     container.innerHTML = sections.join("");
     state.homeRowsCache = null;
+    requestAnimationFrame(syncAllRailButtons);
   }
 
   function updateNavHighlight() {
@@ -3040,6 +3145,7 @@
 
     const isFav = state.favorites.has(stream.id);
     $("btn-fav").classList.toggle("fav-on", isFav);
+    syncFlagButton();
     syncDocPipMeta();
   }
 
@@ -3091,7 +3197,8 @@
       !$("settings-modal").classList.contains("hidden") ||
       !$("drift-picker").classList.contains("hidden") ||
       !$("mosaic-builder").classList.contains("hidden") ||
-      ($("shortcuts-modal") && !$("shortcuts-modal").classList.contains("hidden"))
+      ($("shortcuts-modal") && !$("shortcuts-modal").classList.contains("hidden")) ||
+      ($("flag-modal") && !$("flag-modal").classList.contains("hidden"))
     );
   }
 
@@ -3102,6 +3209,7 @@
     $("drift-picker").classList.add("hidden");
     $("mosaic-builder").classList.add("hidden");
     if ($("shortcuts-modal")) $("shortcuts-modal").classList.add("hidden");
+    if ($("flag-modal")) $("flag-modal").classList.add("hidden");
     if ($("pop-backdrop")) $("pop-backdrop").classList.add("hidden");
     state.lastPopoverTrigger = null;
     if (opts.restoreFocus && restoreEl && isRemoteMode() && isElemFocusable(restoreEl)) {
@@ -3957,6 +4065,7 @@
       mosaicIds: state.mosaicIds,
       customDrifts: getAllSavedDrifts(),
       localLib: state.localLib,
+      flaggedStreams: state.flaggedStreams,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -4013,6 +4122,10 @@
       if (data.localLib && window.LocalLibraryUI) {
         state.localLib = window.LocalLibraryUI._helpers.normalizeLocalLib(data.localLib);
         saveJSON(STORAGE.LOCAL_LIB, state.localLib);
+      }
+      if (data.flaggedStreams && typeof data.flaggedStreams === "object" && !Array.isArray(data.flaggedStreams)) {
+        state.flaggedStreams = data.flaggedStreams;
+        saveJSON(STORAGE.STREAM_FLAGS, state.flaggedStreams);
       }
       applyLocalCatalog({ skipRender: true });
       applyVisualPrefs();
@@ -4148,13 +4261,15 @@
         ? `<img src="${esc(s.logo)}" alt="" loading="lazy" decoding="async" onerror="this.remove()" />`
         : `<span>${esc(s.group || "")}</span>`;
       const offTag = isStreamRecentlyOffline(s.id) ? ` <span class="dq-offline-tag">OFFLINE?</span>` : "";
+      const flg = state.flaggedStreams[s.id];
+      const flgTag = flg ? ` <span class="p-flag-badge">${esc(getFlagBadgeLabel(flg))}</span>` : "";
       return (
         `<div class="dq-item-wrap">` +
           `<button class="dq-item${active ? " is-current" : ""}" data-dq-idx="${idx}" type="button">` +
             `<span class="dq-num">${num}</span>` +
             `<span class="dq-thumb">${thumb}</span>` +
             `<span class="dq-meta">` +
-              `<strong class="dq-name">${esc(s.name)}${offTag}</strong>` +
+              `<strong class="dq-name">${esc(s.name)}${flgTag}${offTag}</strong>` +
               `<small class="dq-loc">${icon} ${esc(tel.localTime)} • ${esc(s.location || s.group)}</small>` +
             `</span>` +
             (active ? `<span class="dq-now">NOW</span>` : "") +
@@ -4286,12 +4401,13 @@
     const len = state.driftQueue.length;
     const step = delta >= 0 ? 1 : -1;
     let chosen = (state.driftIdx + delta + len) % len;
-    if (len > 1 && (state.prefs.driftSkipNight || state.prefs.driftSkipOffline)) {
+    if (len > 1 && (state.prefs.driftSkipNight || state.prefs.driftSkipOffline || state.prefs.skipFlaggedInDrift)) {
       let skippedNight = 0;
       let found = -1;
       for (let i = 1; i <= len; i++) {
         const candIdx = (state.driftIdx + i * step + len) % len;
         const cand = state.driftQueue[candIdx];
+        if (state.prefs.skipFlaggedInDrift && state.flaggedStreams[cand.id]) continue;
         if (state.prefs.driftSkipOffline && isStreamRecentlyOffline(cand.id)) continue;
         if (state.prefs.driftSkipNight && isStreamCurrentlyNight(cand)) { skippedNight++; continue; }
         found = candIdx;
@@ -4670,6 +4786,7 @@
     if (!state.onHome) showHud(false);
     if (tab) switchAtlasTab(tab);
     else renderAtlasActiveTab();
+    requestAnimationFrame(syncAllRailButtons);
     if (!opts.skipDefaultFocus && isRemoteMode()) {
       const target = document.querySelector(".atlas-tab.active") || getScopeCandidates($("atlas"))[0];
       if (target) setTvFocus(target, { scroll: false });
@@ -4710,6 +4827,7 @@
       if (state.selectedGroup !== "ALL" && s.group !== state.selectedGroup) return false;
       if (state.only24x7 && s.cadence !== "24/7") return false;
       if (state.solarFilter === "fav" && !state.favorites.has(s.id)) return false;
+      if (state.solarFilter === "flagged" && !state.flaggedStreams[s.id]) return false;
       if (state.solarFilter === "day" || state.solarFilter === "night") {
         const tel = window.ObservatoryMap.getStreamTelemetry(s, now);
         if (state.solarFilter === "day" && tel.phase !== "day" && tel.phase !== "golden") return false;
@@ -4768,6 +4886,7 @@
         `<i></i><span>${esc(c.label)}</span><span class="cnt">${c.count}</span>` +
       `</button>`
     )).join("");
+    requestAnimationFrame(syncAllRailButtons);
   }
 
   function syncAtlasFooterDrift() {
@@ -4829,6 +4948,7 @@
             `<div class="portal-top">` +
               `<span class="p-badge">${icon} ${esc(tel.localTime)}</span>` +
               `<div class="p-actions">` +
+                (state.flaggedStreams[s.id] ? `<span class="p-flag-badge">${esc(getFlagBadgeLabel(state.flaggedStreams[s.id]))}</span>` : "") +
                 (isStreamRecentlyOffline(s.id) ? `<span class="p-offline-badge">OFFLINE?</span>` : "") +
                 `<span class="p-badge">${esc(s.cadence || "24/7")}</span>` +
                 `<button class="p-mini-btn" data-pin="${esc(s.id)}" title="Pin to 2×2 Mosaic Wall">+</button>` +
@@ -5321,8 +5441,9 @@
 
   function jumpRandom() {
     const base = state.streams.filter((s) => s.cadence === "24/7" && (!state.current || s.id !== state.current.id));
-    const liveOnly = base.filter((s) => !isStreamRecentlyOffline(s.id));
-    const list = liveOnly.length ? liveOnly : (base.length ? base : state.streams);
+    const liveOnly = base.filter((s) => !isStreamRecentlyOffline(s.id) && (!state.prefs.skipFlaggedInDrift || !state.flaggedStreams[s.id]));
+    const unflaggedOnly = base.filter((s) => !state.prefs.skipFlaggedInDrift || !state.flaggedStreams[s.id]);
+    const list = liveOnly.length ? liveOnly : (unflaggedOnly.length ? unflaggedOnly : (base.length ? base : state.streams));
     if (!list.length) return;
     const pick = list[Math.floor(Math.random() * list.length)];
     showToast(`Portal Jump → ${pick.name}`);
@@ -5731,6 +5852,49 @@
     if ($("btn-mrp-dismiss")) {
       $("btn-mrp-dismiss").addEventListener("click", hideMosaicReadyPrompt);
     }
+    $("btn-flag-stream")?.addEventListener("click", () => state.current && openFlagModal(state.current.id));
+    $("btn-drawer-flag-cam")?.addEventListener("click", () => {
+      if (!state.current) return;
+      closePlacardDrawer();
+      openFlagModal(state.current.id);
+    });
+    $("flag-modal")?.addEventListener("click", (e) => {
+      const rBtn = e.target.closest("[data-flag-reason]");
+      if (rBtn && state.flagTargetId) {
+        saveStreamFlag(
+          state.flagTargetId,
+          rBtn.dataset.flagReason,
+          $("flag-note-input")?.value || "",
+          !!$("chk-flag-hide")?.checked
+        );
+        closePopovers();
+      }
+    });
+    $("btn-flag-clear")?.addEventListener("click", () => {
+      if (state.flagTargetId) clearStreamFlag(state.flagTargetId);
+      closePopovers();
+    });
+    $("btn-flag-review")?.addEventListener("click", () => {
+      closePopovers();
+      window.LocalLibraryUI?.openFlagged();
+    });
+    document.addEventListener("click", (e) => {
+      const fBtn = e.target.closest("[data-filter-scroll]");
+      if (!fBtn) return;
+      const wrap = fBtn.closest(".filter-rail-wrap");
+      const scroller = wrap?.querySelector(".welcome-realms, .biome-ribbon, .solar-filters");
+      if (scroller) {
+        const step = Math.max(180, scroller.clientWidth * 0.72);
+        scroller.scrollBy({ left: Number(fBtn.dataset.filterScroll) * step, behavior: "smooth" });
+      }
+    });
+    document.addEventListener("scroll", (e) => {
+      const t = e.target;
+      if (t && t.matches && t.matches(".media-rail, .welcome-realms, .biome-ribbon, .solar-filters")) {
+        syncRailWrap(t.closest(".rail-wrap, .filter-rail-wrap"));
+      }
+    }, true);
+    window.addEventListener("resize", () => requestAnimationFrame(syncAllRailButtons));
     $("btn-drawer-edit-cam")?.addEventListener("click", () => {
       if (!state.current) return;
       closePlacardDrawer();
@@ -6606,6 +6770,7 @@
       if (e.key === "v" || e.key === "V") { e.preventDefault(); if (!state.onHome) showHud(true); togglePopover("settings-modal"); return; }
       if (e.key === "f" || e.key === "F") { e.preventDefault(); toggleAppFullscreen(); return; }
       if (e.key === "b" || e.key === "B") { e.preventDefault(); state.current && toggleFavorite(state.current.id); return; }
+      if (e.key === "g" || e.key === "G") { e.preventDefault(); if (state.current && !state.onHome) openFlagModal(state.current.id); return; }
       if (e.key === "i" || e.key === "I") {
         e.preventDefault();
         const open = !$("placard-drawer").classList.toggle("hidden");
@@ -6737,9 +6902,39 @@
         state.localLib = window.LocalLibraryUI._helpers.EMPTY_LIB();
         saveLocalLibAndRebuild();
       },
+      getFlaggedStream: (id) => state.flaggedStreams[id] || null,
+      getAllFlagged: () => getAllFlaggedList(),
+      getSkipFlagged: () => state.prefs.skipFlaggedInDrift !== false,
+      setSkipFlagged: (on) => {
+        state.prefs.skipFlaggedInDrift = !!on;
+        applyVisualPrefs();
+      },
+      watchStreamById: (id) => {
+        const s = state.byId.get(id);
+        if (s) { closePopovers(); closeAtlas(); tuneStream(s); }
+      },
+      clearStreamFlag: (id) => clearStreamFlag(id),
+      hideAllFlagged: () => {
+        for (const id of Object.keys(state.flaggedStreams)) {
+          const s = state.byId.get(id);
+          if (!s) continue;
+          if (s._isCustom) state.localLib.addedStreams = state.localLib.addedStreams.filter((x) => x.id !== id);
+          else if (!state.localLib.hiddenStreamIds.includes(id)) state.localLib.hiddenStreamIds.push(id);
+        }
+        saveLocalLibAndRebuild();
+        showToast("All flagged streams hidden (restore anytime in Hidden)");
+      },
+      clearAllFlags: () => {
+        state.flaggedStreams = {};
+        saveJSON(STORAGE.STREAM_FLAGS, {});
+        syncFlagButton();
+        renderPortalsGrid();
+        showToast("All stream flags cleared");
+      },
       factoryResetAll: () => {
         state.localLib = window.LocalLibraryUI._helpers.EMPTY_LIB();
         state.customDrifts = [];
+        state.flaggedStreams = {};
         state.favorites = new Set();
         state.recents = [];
         state.prefs = { ...DEFAULT_PREFS };
@@ -6748,6 +6943,7 @@
         state.mosaicIds = [];
         saveJSON(STORAGE.LOCAL_LIB, state.localLib);
         saveJSON(STORAGE.CUSTOM_DRIFTS, []);
+        saveJSON(STORAGE.STREAM_FLAGS, {});
         saveJSON(STORAGE.FAVS, []);
         saveJSON(STORAGE.RECENT, []);
         saveJSON(STORAGE.MOSAIC, []);

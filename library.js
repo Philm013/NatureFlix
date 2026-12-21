@@ -12,7 +12,7 @@ window.LocalLibraryUI = (() => {
 
   const ui = {
     hooks: null,
-    subTab: "cam-form", // cam-form | cams | drifts | reset
+    subTab: "cam-form", // cam-form | cams | drifts | flagged | reset
     editingStreamId: null,
     editingStreamIsCustom: false,
     camQuery: "",
@@ -561,9 +561,11 @@ window.LocalLibraryUI = (() => {
         `<div class="lib-list">` +
           (shown.length ? shown.map(({ s, hidden }) => {
             const isFav = ui.hooks.isFavorite(s.id);
+            const flag = ui.hooks.getFlaggedStream?.(s.id);
             const badges = [
               s._isCustom ? `<i class="lib-tag ok">Custom</i>` : "",
               s._edited ? `<i class="lib-tag">Edited</i>` : "",
+              flag ? `<i class="lib-tag warn">${esc(flag.reason === "highlight" ? "Reel" : flag.reason === "placeholder" ? "Offline Screen" : "Broken")}</i>` : "",
               hidden ? `<i class="lib-tag warn">Hidden</i>` : "",
             ].join("");
             return (
@@ -681,6 +683,50 @@ window.LocalLibraryUI = (() => {
     );
   }
 
+  function renderFlaggedPane() {
+    const flags = ui.hooks.getAllFlagged?.() || [];
+    const skipOn = !!ui.hooks.getSkipFlagged?.();
+    const reasonLabel = (r) => r === "highlight" ? "Highlight Reel" : r === "placeholder" ? "Placeholder / Offline" : "Broken / Dead";
+    return (
+      `<div class="lib-section">` +
+        `<div class="lib-sec-head"><h4>Flagged Streams (${flags.length})</h4>` +
+          `<div class="lib-row-ops">` +
+            (flags.length ? `<button class="lib-mini-btn" id="lib-fl-copy" type="button">Copy List</button>` : "") +
+          `</div>` +
+        `</div>` +
+        `<label class="set-toggle sm"><span>Skip flagged streams in Drift &amp; Random</span><input type="checkbox" id="lib-fl-skip"${skipOn ? " checked" : ""} /></label>` +
+        (flags.length
+          ? `<div class="lib-list">` +
+            flags.map((f) => {
+              const s = ui.hooks.getById(f.id);
+              const dateStr = f.ts ? new Date(f.ts).toLocaleDateString() : "";
+              return (
+                `<div class="lib-row lib-flag-row">` +
+                  `<div class="lib-row-meta">` +
+                    `<strong>${esc(s?.name || f.name || f.id)} <i class="lib-tag warn">${esc(reasonLabel(f.reason))}</i></strong>` +
+                    `<small>${esc([s?.group, dateStr, f.note].filter(Boolean).join(" • "))}</small>` +
+                  `</div>` +
+                  `<div class="lib-row-ops">` +
+                    (s ? `<button class="lib-op ok" data-lib-fl-watch="${esc(f.id)}" type="button">Watch</button>` : "") +
+                    `<button class="lib-op" data-lib-fl-clear="${esc(f.id)}" type="button" title="Mark back live">Clear</button>` +
+                    (s ? `<button class="lib-op" data-lib-edit-cam="${esc(f.id)}" type="button">Edit</button>` : "") +
+                    (s ? (s._isCustom
+                      ? `<button class="lib-op del" data-lib-del-cam="${esc(f.id)}" type="button">Del</button>`
+                      : `<button class="lib-op del" data-lib-hide-cam="${esc(f.id)}" type="button">Hide</button>`) : "") +
+                  `</div>` +
+                `</div>`
+              );
+            }).join("") +
+            `</div>` +
+            `<div class="lib-actions">` +
+              `<button class="lib-mini-btn" id="lib-fl-hide-all" type="button">Hide All Flagged</button>` +
+              `<button class="lib-danger-btn" id="lib-fl-clear-all" type="button">Clear All Flags</button>` +
+            `</div>`
+          : `<div class="lib-empty">No streams flagged yet. While watching any stream showing a highlight reel, placeholder card, or dead feed, tap the <strong>Flag</strong> button in the top bar (or press <strong>G</strong>) to track it here.</div>`) +
+      `</div>`
+    );
+  }
+
   function renderResetPane() {
     const st = ui.hooks.getLibraryStats();
     return (
@@ -707,19 +753,23 @@ window.LocalLibraryUI = (() => {
   function render() {
     const root = rootEl();
     if (!root || !ui.hooks) return;
+    const flagCount = (ui.hooks.getAllFlagged?.() || []).length;
     const tabs = [
-      ["cam-form", ui.editingStreamId ? "Edit Cam" : "+ Add Cam"],
+      ["cam-form", ui.editingStreamId ? "Edit Cam" : "+ Add"],
       ["cams", "Cams"],
       ["drifts", "Drifts"],
+      ["flagged", flagCount ? `Flagged (${flagCount})` : "Flagged"],
       ["reset", "Reset"],
     ];
     const body = ui.subTab === "cams"
       ? renderCamsPane()
       : ui.subTab === "drifts"
         ? renderDriftsPane()
-        : ui.subTab === "reset"
-          ? renderResetPane()
-          : renderCamFormPane();
+        : ui.subTab === "flagged"
+          ? renderFlaggedPane()
+          : ui.subTab === "reset"
+            ? renderResetPane()
+            : renderCamFormPane();
 
     root.innerHTML =
       `<div class="lib-subtabs" role="tablist">` +
@@ -906,6 +956,34 @@ window.LocalLibraryUI = (() => {
       });
     }
 
+    // Flagged pane bindings
+    root.querySelector("#lib-fl-skip")?.addEventListener("change", (e) => {
+      ui.hooks.setSkipFlagged?.(!!e.target.checked);
+    });
+    root.querySelectorAll("[data-lib-fl-watch]").forEach((b) => b.addEventListener("click", () => {
+      ui.hooks.watchStreamById?.(b.dataset.libFlWatch);
+    }));
+    root.querySelectorAll("[data-lib-fl-clear]").forEach((b) => b.addEventListener("click", () => {
+      ui.hooks.clearStreamFlag?.(b.dataset.libFlClear);
+      render();
+    }));
+    root.querySelector("#lib-fl-copy")?.addEventListener("click", async () => {
+      const list = ui.hooks.getAllFlagged?.() || [];
+      const lines = list.map((f) => `- ${f.name || f.id} (${f.id}) [${f.reason}]${f.note ? `: ${f.note}` : ""}`).join("\n");
+      try {
+        await navigator.clipboard.writeText(lines);
+        ui.hooks.showToast(`Copied ${list.length} flagged stream(s)`);
+      } catch {
+        window.prompt("Copy flagged streams list:", lines);
+      }
+    });
+    root.querySelector("#lib-fl-hide-all")?.addEventListener("click", () => confirmRun("Hide all flagged built-in streams and delete flagged custom ones? (Restore anytime in Hidden)", () => {
+      ui.hooks.hideAllFlagged?.();
+    }));
+    root.querySelector("#lib-fl-clear-all")?.addEventListener("click", () => confirmRun("Clear all stream flags?", () => {
+      ui.hooks.clearAllFlags?.();
+    }));
+
     // Reset pane bindings
     const confirmRun = (msg, fn) => {
       if (window.confirm(msg)) { fn(); render(); }
@@ -971,6 +1049,11 @@ window.LocalLibraryUI = (() => {
     openEditDrift(id, isCustom = false) {
       startEditDrift(id, isCustom);
       ui.hooks.openSettingsTab("library");
+    },
+    openFlagged() {
+      ui.subTab = "flagged";
+      ui.hooks.openSettingsTab("library");
+      render();
     },
     _helpers: { EMPTY_LIB, parseStreamUrl, normalizeLocalLib, mergeCatalog },
   };
