@@ -42,6 +42,7 @@
           <button class="pill-mini active" data-layout="grid" id="btn-mosaic-grid">2×2</button>
           <button class="pill-mini" data-layout="focus" id="btn-mosaic-focus">1+3</button>
           <button class="pill-mini" id="btn-mosaic-pick" title="Choose Streams for Wall">Pick Streams</button>
+          <button class="pill-mini" id="btn-mosaic-share" title="Copy Share Link for This Mosaic Wall">Share</button>
         </div>
         <div class="mosaic-presets">
           <button class="pill-mini" data-preset="earth">Earth</button>
@@ -171,6 +172,9 @@
           <button class="glass-round" id="btn-home-top" title="Return to Home Screen (H)" aria-label="Home Screen">
             <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
           </button>
+          <button class="glass-round" id="btn-share" title="Share Stream Link" aria-label="Share Stream">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          </button>
           <button class="glass-round" id="btn-fav" title="Bookmark Stream (B)" aria-label="Bookmark">
             <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
           </button>
@@ -191,6 +195,10 @@
           <div class="drift-next" id="drift-next">Next window soon…</div>
         </div>
         <div class="drift-actions">
+          <button class="drift-skip drift-queue-btn" id="btn-drift-share" type="button" title="Share this Drift at the current stop" aria-label="Share Drift">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+            <span>Share</span>
+          </button>
           <button class="drift-skip drift-queue-btn" id="btn-drift-queue" type="button" title="Open Drift Playlist (Q)" aria-label="Drift Playlist" aria-expanded="false" aria-controls="drift-queue-panel">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1.2" fill="currentColor"/><circle cx="4" cy="12" r="1.2" fill="currentColor"/><circle cx="4" cy="18" r="1.2" fill="currentColor"/></svg>
             <span>Queue</span>
@@ -668,7 +676,13 @@
           <h3 class="dq-title" id="dq-title">World Drift</h3>
           <div class="dq-sub" id="dq-sub">0 stops</div>
         </div>
-        <button class="pop-close-x" id="btn-dq-close" type="button" aria-label="Close Drift Playlist">&times;</button>
+        <div class="dq-head-actions">
+          <button class="drift-skip drift-queue-btn" id="btn-dq-share" type="button" title="Share this Drift playlist" aria-label="Share Drift Playlist">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+            <span>Share</span>
+          </button>
+          <button class="pop-close-x" id="btn-dq-close" type="button" aria-label="Close Drift Playlist">&times;</button>
+        </div>
       </div>
       <div class="dq-list" id="drift-queue-list"></div>
     </aside>

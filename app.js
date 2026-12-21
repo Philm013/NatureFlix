@@ -177,6 +177,174 @@
     document.documentElement.style.setProperty("--realm", realmColor(group));
   }
 
+  function baseShareUrl() {
+    try {
+      return new URL("./", location.href).toString();
+    } catch {
+      return `${location.origin}${location.pathname}`;
+    }
+  }
+
+  function buildShareUrl(params) {
+    const u = new URL(baseShareUrl());
+    Object.entries(params || {}).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v) !== "") {
+        u.searchParams.set(k, String(v));
+      }
+    });
+    return u.toString();
+  }
+
+  function copyTextFallback(text) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;";
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async function shareLink(url, title, text) {
+    if (!url) return;
+    const preferNativeShare = typeof navigator.share === "function" &&
+      (window.matchMedia?.("(pointer: coarse)").matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
+    if (preferNativeShare) {
+      try {
+        await navigator.share({ title: title || "NatureFlix", text: text || "", url });
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }
+    let copied = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function" && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      } catch {}
+    }
+    if (!copied) copied = copyTextFallback(url);
+    showToast(copied ? "Share link copied to clipboard" : url, copied ? 2400 : 4800);
+  }
+
+  function shareStream(stream, asMapPin = false) {
+    if (!stream) return;
+    const url = asMapPin
+      ? buildShareUrl({ map: stream.id })
+      : buildShareUrl({ stream: stream.id });
+    shareLink(url, `${stream.name} — NatureFlix`, stream.location || stream.group || "Watch live on NatureFlix");
+  }
+
+  function shareTour(tour, stopStream = null) {
+    if (!tour) return;
+    const params = { drift: tour.id };
+    if (stopStream && stopStream.id) params.stop = stopStream.id;
+    const url = buildShareUrl(params);
+    const label = stopStream ? `${tour.name} (starting at ${stopStream.name})` : tour.name;
+    shareLink(url, `${tour.name} — NatureFlix Drift`, `Watch ${label} live on NatureFlix`);
+  }
+
+  function shareCurrentDrift() {
+    if (state.mode !== "drift" || !state.driftQueue.length) {
+      if (state.current) shareStream(state.current);
+      return;
+    }
+    const cur = state.driftQueue[state.driftIdx] || state.current;
+    if (state.driftTour && state.driftTour.id && state.byId && state.tours.some((t) => t.id === state.driftTour.id)) {
+      shareTour(state.driftTour, cur);
+      return;
+    }
+    const ids = state.driftQueue.slice(0, 24).map((s) => s.id).join(",");
+    const name = state.driftTour?.name || "Custom Drift";
+    const url = buildShareUrl({ cams: ids, name, stop: cur?.id || "" });
+    shareLink(url, `${name} — NatureFlix`, `Watch ${name} live on NatureFlix`);
+  }
+
+  function shareCurrentMosaic() {
+    const ids = (state.mosaicIds || []).slice(0, 4).filter((id) => state.byId.has(id));
+    if (!ids.length) return;
+    const params = {
+      mosaic: ids.join(","),
+      layout: state.prefs.mosaicLayout || "grid",
+    };
+    if (state.mosaicName) params.name = state.mosaicName;
+    const url = buildShareUrl(params);
+    shareLink(url, `${state.mosaicName || "4-Cam Mosaic"} — NatureFlix`, "Watch this 4-camera live wall on NatureFlix");
+  }
+
+  function applyInitialDeepLink() {
+    const rawSearch = location.search || (location.hash.includes("?") ? location.hash.slice(location.hash.indexOf("?")) : "");
+    if (!rawSearch) return false;
+    const qs = new URLSearchParams(rawSearch);
+
+    const streamId = qs.get("stream") || qs.get("cam") || qs.get("s");
+    if (streamId && state.byId.has(streamId)) {
+      tuneStream(state.byId.get(streamId));
+      return true;
+    }
+
+    const driftId = qs.get("drift") || qs.get("tour");
+    if (driftId) {
+      const tour = state.tours.find((t) => t.id === driftId);
+      if (tour) {
+        const stopId = qs.get("stop") || "";
+        startExpedition(tour, stopId ? { startStreamId: stopId } : {});
+        return true;
+      }
+    }
+
+    const camsRaw = qs.get("cams");
+    if (camsRaw) {
+      const queue = camsRaw.split(",").map((id) => state.byId.get(id.trim())).filter(Boolean);
+      if (queue.length) {
+        const label = qs.get("name") || "Shared Drift";
+        const stopId = qs.get("stop") || "";
+        const stopIdx = stopId ? Math.max(0, queue.findIndex((s) => s.id === stopId)) : 0;
+        startCustomDrift(queue, label, null, { startIdx: stopIdx });
+        return true;
+      }
+    }
+
+    const mosaicRaw = qs.get("mosaic");
+    if (mosaicRaw) {
+      const ids = mosaicRaw.split(",").map((id) => id.trim()).filter((id) => state.byId.has(id)).slice(0, 4);
+      if (ids.length) {
+        while (ids.length < 4) ids.push(ids[0]);
+        state.mosaicIds = ids;
+        const lay = qs.get("layout");
+        if (lay === "grid" || lay === "focus") state.prefs.mosaicLayout = lay;
+        state.mosaicName = qs.get("name") || "Shared Mosaic";
+        saveJSON(STORAGE.MOSAIC, state.mosaicIds);
+        setMode("mosaic");
+        return true;
+      }
+    }
+
+    const mapId = qs.get("map");
+    if (mapId && state.byId.has(mapId)) {
+      const s = state.byId.get(mapId);
+      let cKey = null;
+      try {
+        const cls = window.ObservatoryMap.clusterStreams(state.streams);
+        const hit = cls.find((c) => (c.streams || []).some((x) => x.id === s.id));
+        if (hit) cKey = hit.key;
+      } catch {}
+      state.mapSelection = { clusterKey: cKey, streamId: s.id, addMenuOpen: false };
+      openAtlas("map", { preserveSelection: true });
+      return true;
+    }
+
+    return false;
+  }
+
   function showToast(msg, ms = 2000) {
     const el = $("toast");
     el.textContent = msg;
@@ -268,6 +436,10 @@
     renderSoundscapeControls();
     applyVisualPrefs();
     updateNavHighlight();
+
+    if (applyInitialDeepLink()) {
+      return;
+    }
 
     if (state.onHome && !state.atlasOpen && state.prefs.defaultLaunch !== "home") {
       const dl = state.prefs.defaultLaunch;
@@ -520,6 +692,9 @@
               `</button>` +
               `<button class="cta-nf-icon hide-mob-inline" data-hero-mosaic="${esc(s.id)}" title="${esc(mosaicSlotTooltip())}" aria-label="${esc(mosaicSlotTooltip())}">` +
                 `<svg class="ic mosaic-slot-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="transform:rotate(${mosaicSlotAngle()}deg)"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><path d="M17 13v8M13 17h8"/></svg>` +
+              `</button>` +
+              `<button class="cta-nf-icon" data-hero-share="${esc(s.id)}" title="Share Stream Link" aria-label="Share Stream">` +
+                `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>` +
               `</button>` +
             `</div>` +
           `</div>` +
@@ -1011,6 +1186,7 @@
               `<div class="exp-rail-btns">` +
                 `<button class="cta-nf-play sm" data-exp-drift="${esc(t.id)}">▶ Drift</button>` +
                 `<button class="cta-nf-list sm" data-exp-mosaic="${esc(t.id)}" title="Open in 2×2 Wall">⊞</button>` +
+                `<button class="cta-nf-list sm" data-share-tour="${esc(t.id)}" title="Share Drift Link" aria-label="Share Drift">↗</button>` +
               `</div>` +
             `</div>` +
           `</article>`
@@ -2138,11 +2314,13 @@
       $("btn-toggle-info"),
       $("btn-xray"),
       $("btn-home-top"),
+      $("btn-share"),
       $("btn-fav"),
       $("btn-add-mosaic"),
     ].filter((el) => el && isElemFocusable(el));
     if (topItems.length) rows.push({ key: "live:top", items: topItems });
     const driftItems = [
+      $("btn-drift-share"),
       $("btn-drift-queue"),
       $("btn-drift-skip"),
       $("btn-drift-stop"),
@@ -4041,6 +4219,10 @@
               `<span>↻ ${esc(driftLabel)}</span>` +
               `<small>${matchTours.length ? "Join tour" : "Pick drift"}</small>` +
             `</button>` +
+            `<button class="mip-menu-item" data-mip-act="share" type="button">` +
+              `<span>↗ Copy Share Link</span>` +
+              `<small>Direct cam URL</small>` +
+            `</button>` +
           `</div>` +
           `<div class="mip-meta-grid">` +
             `<div><span class="mip-meta-k">Category</span><strong>${esc(selStream.group)}</strong></div>` +
@@ -4194,6 +4376,8 @@
             closeAtlas({ keepSelection: true });
             if (matchTour) startExpedition(matchTour, { startStreamId: curStream.id });
             else openDriftPicker(curStream);
+          } else if (act === "share") {
+            shareStream(curStream);
           }
         };
       });
@@ -4338,6 +4522,7 @@
             `<div class="exp-actions">` +
               `<button class="cta-primary" data-exp-drift="${esc(t.id)}">Begin Drift</button>` +
               `<button class="cta-glass" data-exp-mosaic="${esc(t.id)}">Open 4-Cam Wall</button>` +
+              `<button class="cta-glass" data-share-tour="${esc(t.id)}" type="button">Share Link</button>` +
             `</div>` +
           `</div>` +
         `</article>`
@@ -4541,6 +4726,12 @@
       const favBtn = e.target.closest("[data-hero-fav]");
       if (favBtn) {
         toggleFavorite(favBtn.dataset.heroFav);
+        return;
+      }
+      const shareBtn = e.target.closest("[data-hero-share]");
+      if (shareBtn) {
+        const s = state.byId.get(shareBtn.dataset.heroShare);
+        if (s) shareStream(s);
       }
     });
 
@@ -4827,6 +5018,18 @@
     });
     $("btn-drift-skip").addEventListener("click", () => advanceDrift(1, false, { focusSkip: true }));
     $("btn-drift-stop").addEventListener("click", () => setMode("window", { skipDefaultTune: true }));
+    $("btn-drift-share")?.addEventListener("click", shareCurrentDrift);
+    $("btn-dq-share")?.addEventListener("click", shareCurrentDrift);
+    $("btn-share")?.addEventListener("click", () => state.current && shareStream(state.current));
+    $("btn-mosaic-share")?.addEventListener("click", shareCurrentMosaic);
+    document.addEventListener("click", (e) => {
+      const tourShare = e.target.closest("[data-share-tour]");
+      if (tourShare) {
+        e.stopPropagation();
+        const t = state.tours.find((x) => x.id === tourShare.dataset.shareTour);
+        if (t) shareTour(t);
+      }
+    });
     $("btn-drift-queue")?.addEventListener("click", toggleDriftQueue);
     $("btn-dock-queue")?.addEventListener("click", toggleDriftQueue);
     $("btn-dq-close")?.addEventListener("click", () => closeDriftQueue({ restoreFocus: true }));

@@ -1694,6 +1694,7 @@ body.hud-hidden.placard-peek .stage-vignette {
   padding: max(18px, env(safe-area-inset-top)) 16px 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
+.dq-head-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .dq-title-wrap { min-width: 0; }
 .dq-eyebrow {
   font-size: 9.5px;
