@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#07070b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Nat-Flix" />
+  <title>NatureFlix (Nat-Flix) — Live Nature, Wildlife &amp; Earth Streams</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="fit-contain tone-natural ambilight-on on-home">
+  <div id="observatory" class="observatory">
+    <!-- Dynamic Video-Sampled Ambient Cinema Halo -->
+    <canvas id="ambient-canvas" class="ambient-canvas" aria-hidden="true"></canvas>
+
+    <!-- Single Window Stage (Dual Crossfading Video Elements + Optional Embed Layer) -->
+    <main id="window-stage" class="window-stage">
+      <div class="video-frame" id="video-frame">
+        <video id="video-a" class="cinema-video active" playsinline webkit-playsinline autoplay crossorigin="anonymous"></video>
+        <video id="video-b" class="cinema-video" playsinline webkit-playsinline autoplay crossorigin="anonymous"></video>
+        <div id="embed-layer" class="embed-layer hidden"></div>
+      </div>
+      <div class="stage-vignette" aria-hidden="true"></div>
+    </main>
+
+    <!-- 2x2 / 1+3 Edgeless Mosaic Observatory Wall -->
+    <section id="mosaic-stage" class="mosaic-stage hidden" aria-label="Multi-Stream Mosaic Wall">
+      <div class="mosaic-topbar" id="mosaic-topbar">
+        <div class="mosaic-presets">
+          <button class="pill-mini home-pill" id="btn-mosaic-home" title="Return to Home Screen">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+            <span>Home</span>
+          </button>
+          <span class="mosaic-label">WALL</span>
+          <button class="pill-mini active" data-layout="grid" id="btn-mosaic-grid">2×2</button>
+          <button class="pill-mini" data-layout="focus" id="btn-mosaic-focus">1+3</button>
+          <button class="pill-mini" id="btn-mosaic-pick" title="Choose Streams for Wall">Pick Streams</button>
+        </div>
+        <div class="mosaic-presets">
+          <button class="pill-mini" data-preset="earth">Earth</button>
+          <button class="pill-mini" data-preset="ocean">Oceans</button>
+          <button class="pill-mini" data-preset="volcano">Volcanoes</button>
+          <button class="pill-mini" data-preset="sta">St. Aug</button>
+          <button class="pill-mini" id="btn-mosaic-fs" data-fs-toggle title="Toggle Fullscreen App (F)">Fullscreen</button>
+          <button class="pill-mini close-mosaic" id="btn-exit-mosaic">Window</button>
+        </div>
+      </div>
+      <div class="mosaic-grid layout-grid" id="mosaic-grid"></div>
+    </section>
+
+    <!-- ======================================================================
+         MEDIA PLAYER HOME SCREEN (Calm Spotlight Carousel + Snap Shelves)
+         ====================================================================== -->
+    <section id="welcome-portal" class="welcome-portal" aria-label="NatureFlix Home">
+      <!-- Clean Sticky Header (Transparent over Hero -> Solid on Scroll) -->
+      <header class="home-topbar" id="home-topbar">
+        <div class="home-topbar-inner">
+          <div class="home-brand">
+            <span class="home-brand-orb" aria-hidden="true"></span>
+            <strong>NatureFlix</strong>
+            <span class="home-live-chip">LIVE</span>
+            <span class="home-count-chip hidden" id="welcome-stats">317</span>
+          </div>
+
+          <nav class="home-nav-links" aria-label="Player Areas">
+            <button class="home-nav-link active" type="button">Home</button>
+            <button class="home-nav-link" id="btn-enter-live" type="button">
+              <span id="btn-enter-label">Watch Live</span>
+            </button>
+            <button class="home-nav-link" id="btn-enter-mosaic" type="button">Mosaic</button>
+            <button class="home-nav-link" id="btn-enter-drift" type="button">Drift</button>
+            <button class="home-nav-link" id="btn-enter-atlas" type="button">Explore</button>
+          </nav>
+
+          <div class="home-top-tools">
+            <div class="home-search">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+              <input id="home-search-input" type="search" placeholder="Search streams…" autocomplete="off" />
+              <button id="home-search-clear" class="clear-x hidden" aria-label="Clear search">&times;</button>
+            </div>
+            <button class="home-icon-btn hidden" id="btn-install-app" title="Install Observatory as an App" aria-label="Install App">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 20h14"/></svg>
+            </button>
+            <button class="home-icon-btn" id="btn-home-fs" data-fs-toggle title="Fullscreen Whole App (F)" aria-label="Toggle Fullscreen App">
+              <svg class="ic ic-fs-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              <svg class="ic ic-fs-exit hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+            </button>
+            <button class="home-icon-btn" id="btn-home-settings" title="Settings &amp; Home Customization (V)" aria-label="Settings">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Full-Bleed Rotating Hero Billboard -->
+      <section class="hero-stage-wrap" id="hero-stage-wrap" aria-label="Featured Live Windows">
+        <div class="home-hero-rail" id="home-hero-rail"></div>
+        <button class="hero-arrow prev" id="btn-hero-prev" type="button" aria-label="Previous featured stream">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <button class="hero-arrow next" id="btn-hero-next" type="button" aria-label="Next featured stream">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+        <div class="hero-dots" id="hero-dots" aria-label="Spotlight slides"></div>
+      </section>
+
+      <div class="home-shell">
+        <!-- Category Filter Ribbon -->
+        <nav class="welcome-realms" id="welcome-realms" aria-label="Browse Categories"></nav>
+
+        <!-- Stacked Netflix-Style Swipeable Category Rows (or Filtered Grid) -->
+        <div class="home-shelves" id="home-shelves"></div>
+      </div>
+    </section>
+
+    <!-- Tuning / Buffering Indicator -->
+    <div id="stage-loader" class="stage-loader hidden">
+      <div class="orbital-spinner"><span></span><span></span></div>
+      <div class="loader-label" id="loader-label">Opening live window…</div>
+    </div>
+
+    <!-- Stream Unavailable / Recovery Card -->
+    <div id="stage-error" class="stage-error hidden">
+      <div class="error-glass">
+        <div class="error-badge">SIGNAL INTERRUPTED</div>
+        <h2 id="error-title">Stream currently offline</h2>
+        <p id="error-msg">This live camera may be temporarily offline or between broadcasts.</p>
+        <div class="error-btns">
+          <button class="cta-primary" id="btn-retry-force">Reconnect Live</button>
+          <a class="cta-glass hidden" id="btn-open-source" target="_blank" rel="noopener noreferrer">Open Source ↗</a>
+          <button class="cta-glass" id="btn-jump-next">Jump to Next Live</button>
+          <button class="cta-glass" id="btn-open-atlas-err">Browse Atlas</button>
+          <button class="cta-glass" id="btn-home-err">Home Screen</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Edge-Docked Top Telemetry & Drift HUD (Auto-Hides) -->
+    <header id="placard" class="placard hud-element">
+      <div class="placard-bar">
+        <div class="placard-main">
+          <div class="placard-badges">
+            <span class="realm-chip" id="placard-realm">
+              <i class="realm-dot" id="placard-realm-dot"></i>
+              <span id="placard-group">Observatory</span>
+            </span>
+            <span class="tel-pill" id="placard-solar">--</span>
+            <span class="tel-pill cadence" id="placard-cadence">24/7</span>
+            <span class="tel-pill res hidden" id="placard-res"></span>
+          </div>
+          <h2 class="placard-title" id="placard-title">NatureFlix</h2>
+          <div class="placard-meta">
+            <span class="placard-loc" id="placard-loc">Earth &amp; Orbit</span>
+            <span class="meta-sep">•</span>
+            <span class="placard-time" id="placard-time">--:--</span>
+            <button class="placard-info-btn" id="btn-toggle-info" type="button" aria-expanded="false" aria-controls="placard-drawer" title="Stream Details (I)">About</button>
+          </div>
+        </div>
+        <div class="top-actions" id="top-actions">
+          <button class="xray-hud-btn hidden" id="btn-xray" type="button" title="Scene X-Ray (Beta) — Species Field Guide &amp; Telemetry (X)" aria-label="Scene X-Ray Beta" aria-expanded="false" aria-controls="xray-panel">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8V6a2 2 0 0 1 2-2h2M4 16v2a2 2 0 0 0 2 2h2M16 4h2a2 2 0 0 1 2 2v2M16 20h2a2 2 0 0 0 2-2v-2"/><circle cx="12" cy="12" r="3"/><path d="M12 7v2M12 15v2M7 12h2M15 12h2"/></svg>
+            <span class="xray-btn-lbl">X-Ray</span>
+          </button>
+          <button class="glass-round" id="btn-home-top" title="Return to Home Screen (H)" aria-label="Home Screen">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+          </button>
+          <button class="glass-round" id="btn-fav" title="Bookmark Stream (B)" aria-label="Bookmark">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          </button>
+          <button class="glass-round" id="btn-add-mosaic" title="Pin to 2×2 Mosaic Wall" aria-label="Pin to Mosaic">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><path d="M17 13v8M13 17h8"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Docked Drift Expedition Progress Bar -->
+      <div class="drift-pill hidden" id="drift-pill">
+        <svg class="drift-ring" viewBox="0 0 36 36">
+          <circle class="drift-track" cx="18" cy="18" r="15" />
+          <circle class="drift-arc" id="drift-arc" cx="18" cy="18" r="15" />
+        </svg>
+        <div class="drift-info">
+          <div class="drift-name" id="drift-name">World Drift</div>
+          <div class="drift-next" id="drift-next">Next window soon…</div>
+        </div>
+        <div class="drift-actions">
+          <button class="drift-skip" id="btn-drift-skip" type="button" title="Skip to next in expedition">Next ›</button>
+          <button class="drift-stop" id="btn-drift-stop" type="button" title="Stop Drift" aria-label="Stop Drift">&times;</button>
+        </div>
+      </div>
+
+      <!-- Docked Expandable Stream Details Panel -->
+      <div class="placard-drawer hidden" id="placard-drawer">
+        <div class="placard-drawer-inner">
+          <p id="placard-desc"></p>
+          <div class="placard-extra" id="placard-extra"></div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Tap-to-Unmute Pill (only shown when autoplay blocked sound) -->
+    <button id="unmute-pill" class="unmute-pill hud-element hidden" type="button">
+      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+      <span>Tap to Enable Audio</span>
+      <span class="unmute-dismiss" data-dismiss-unmute="1" aria-label="Keep muted" title="Keep muted">&times;</span>
+    </button>
+
+    <!-- Toast Feedback -->
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Prompt after filling Slot 4 of the Mosaic Wall -->
+    <div id="mosaic-ready-prompt" class="mosaic-ready-prompt hidden" role="dialog" aria-label="4-Cam Mosaic ready">
+      <div class="mrp-text">
+        <strong>4-Cam Mosaic ready</strong>
+        <span id="mrp-sub">All 4 slots filled. Start your wall now?</span>
+      </div>
+      <div class="mrp-actions">
+        <button class="mrp-btn primary" id="btn-mrp-start" type="button">Start Mosaic</button>
+        <button class="mrp-btn ghost" id="btn-mrp-dismiss" type="button" aria-label="Dismiss">Not now</button>
+      </div>
+    </div>
+
+    <!-- Floating Bottom Capsule Dock (Desktop Capsule + Mobile Persistent 5-Tab Deck) -->
+    <nav id="dock" class="dock hud-element" aria-label="Observatory Controls">
+      <div id="dock-focus-label" class="dock-focus-label hidden" aria-hidden="true"></div>
+      <div class="dock-capsule">
+        <!-- Transport & Utility Triggers -->
+        <div class="dock-transport-group">
+          <button class="dock-btn" id="btn-prev" title="Previous Stream (←)" aria-label="Previous Stream">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <button class="dock-btn dock-play" id="btn-play" title="Play / Pause (Space)" aria-label="Play or Pause">
+            <svg id="ic-play" class="ic hidden" viewBox="0 0 24 24" fill="currentColor"><polygon points="7,4 20,12 7,20"/></svg>
+            <svg id="ic-pause" class="ic" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+          </button>
+          <button class="dock-btn" id="btn-next" title="Next Stream (→)" aria-label="Next Stream">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+          <button class="dock-btn" id="btn-random" title="Surprise Portal Jump (R)" aria-label="Random Live Stream">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2z"/><circle cx="19" cy="19" r="1.5" fill="currentColor"/><circle cx="5" cy="18" r="1" fill="currentColor"/></svg>
+          </button>
+
+          <span class="dock-sep hide-sm"></span>
+
+          <button class="dock-btn" id="btn-audio-pop" title="Audio &amp; Ambient Soundscapes (A)" aria-label="Audio &amp; Soundscapes">
+            <svg id="ic-vol-on" class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            <svg id="ic-vol-off" class="ic hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          </button>
+          <button class="dock-btn" id="btn-visual-pop" title="Settings &amp; Display (V)" aria-label="Settings">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>
+          </button>
+          <button class="dock-btn" id="btn-zen" title="Hide Controls / Pure View (Z)" aria-label="Hide Controls">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+          <button class="dock-btn hide-sm" id="btn-pip" title="Picture-in-Picture" aria-label="Picture in Picture">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="9" height="7" rx="1" fill="currentColor" opacity="0.45"/></svg>
+          </button>
+          <button class="dock-btn" id="btn-fs" data-fs-toggle title="Toggle Whole-App Fullscreen (F)" aria-label="Toggle Fullscreen">
+            <svg class="ic ic-fs-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+            <svg class="ic ic-fs-exit hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+          </button>
+        </div>
+
+        <span class="dock-sep hide-sm"></span>
+
+        <!-- Primary Destinations Navigation Group -->
+        <div class="dock-nav-group" role="navigation" aria-label="Observatory Areas">
+          <button class="nav-pill active" id="btn-home" title="Home Media Screen (H)" aria-label="Home">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+            <span class="nav-lbl">Home</span>
+          </button>
+
+          <div class="mode-switch" role="group" aria-label="Experience Mode">
+            <button class="mode-btn" data-mode="window" id="mode-window" title="Single Fullscreen Window">
+              <svg class="ic nav-ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><polygon points="10,9 16,12 10,15" fill="currentColor" stroke="none"/></svg>
+              <span>Live</span>
+            </button>
+            <button class="mode-btn" data-mode="mosaic" id="mode-mosaic" title="2×2 Multi-Stream Wall (M)">
+              <svg class="ic nav-ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>
+              <span>Mosaic</span>
+            </button>
+            <button class="mode-btn" data-mode="drift" id="mode-drift" title="Auto-Pilot Expedition Drift (D)">
+              <svg class="ic nav-ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+              <span>Drift</span>
+            </button>
+          </div>
+
+          <button class="dock-atlas-btn" id="btn-atlas" title="Explore World Atlas (E)" aria-label="Explore">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>
+            <span class="nav-lbl">Explore</span>
+            <span class="atlas-count" id="dock-count">317</span>
+          </button>
+        </div>
+      </div>
+    </nav>
+
+    <!-- ======================================================================
+         TOP-LEVEL POPOVER LAYER (Always Unclipped in Normal & App Fullscreen)
+         ====================================================================== -->
+    <div id="pop-backdrop" class="pop-backdrop hidden"></div>
+
+    <div class="popover hidden" id="pop-audio" role="dialog" aria-modal="true" aria-label="Audio &amp; Soundscapes">
+      <div class="pop-head">
+        <span>Stream Audio</span>
+        <div class="pop-head-right">
+          <button class="pill-mini" id="btn-mute">Mute</button>
+          <button class="pop-close-x" data-close-pop aria-label="Close Audio Panel">&times;</button>
+        </div>
+      </div>
+      <input type="range" id="stream-vol" class="pop-slider" min="0" max="1" step="0.05" value="1" />
+      <div class="pop-divider"></div>
+      <div class="pop-head">
+        <span>Ambient Soundscape</span>
+        <span class="pop-sub" id="soundscape-vol-lbl">25%</span>
+      </div>
+      <div class="soundscape-grid" id="soundscape-grid"></div>
+      <input type="range" id="soundscape-vol" class="pop-slider" min="0" max="0.8" step="0.04" value="0.25" />
+    </div>
+
+    <div class="settings-modal hidden" id="settings-modal" role="dialog" aria-modal="true" aria-label="Observatory Settings">
+      <div class="modal-head">
+        <div>
+          <h3>Settings</h3>
+          <span class="modal-sub">Display, Home Screen, Playback &amp; Tools</span>
+        </div>
+        <button class="pop-close-x" data-close-pop aria-label="Close Settings">&times;</button>
+      </div>
+      <div class="settings-layout">
+        <nav class="settings-nav" role="tablist" aria-label="Settings Sections">
+          <button class="settings-tab active" data-stab="display" type="button">Stream &amp; Display</button>
+          <button class="settings-tab" data-stab="home" type="button">Home Screen</button>
+          <button class="settings-tab" data-stab="playback" type="button">Playback &amp; Controls</button>
+          <button class="settings-tab" data-stab="tools" type="button">Quick Tools</button>
+          <button class="settings-tab" data-stab="beta" type="button">Beta Labs</button>
+          <button class="settings-tab" data-stab="data" type="button">Data &amp; About</button>
+        </nav>
+
+        <div class="settings-body">
+          <!-- Sub-section 1: Stream & Display (existing options) -->
+          <div class="settings-pane" data-spane="display">
+            <div class="set-group">
+              <div class="set-label">Viewport Frame</div>
+              <div class="seg-row" id="seg-fit">
+                <button class="seg-btn active" data-fit="contain" type="button">Fit</button>
+                <button class="seg-btn" data-fit="cover" type="button">Fill</button>
+                <button class="seg-btn" data-fit="gallery" type="button">Gallery</button>
+              </div>
+            </div>
+            <div class="set-group">
+              <div class="set-label">Visual Tone</div>
+              <div class="seg-row" id="seg-tone">
+                <button class="seg-btn active" data-tone="natural" type="button">Natural</button>
+                <button class="seg-btn" data-tone="cinema" type="button">Cinema</button>
+                <button class="seg-btn" data-tone="nightboost" type="button">Night Boost</button>
+              </div>
+            </div>
+            <div class="set-group">
+              <div class="set-label">Drift Dwell Time</div>
+              <div class="seg-row" id="seg-dwell">
+                <button class="seg-btn" data-sec="60" type="button">1m</button>
+                <button class="seg-btn active" data-sec="180" type="button">3m</button>
+                <button class="seg-btn" data-sec="300" type="button">5m</button>
+                <button class="seg-btn" data-sec="600" type="button">10m</button>
+              </div>
+            </div>
+            <div class="set-group">
+              <div class="set-label">Default Mosaic Layout</div>
+              <div class="seg-row" id="seg-mosaic-default">
+                <button class="seg-btn active" data-mlayout="grid" type="button">2×2 Grid</button>
+                <button class="seg-btn" data-mlayout="focus" type="button">1+3 Focus</button>
+              </div>
+            </div>
+            <label class="set-toggle">
+              <span><strong>Ambient Video Halo</strong><small>Soft color glow behind streams when letterboxed</small></span>
+              <input type="checkbox" id="chk-ambilight" checked />
+            </label>
+          </div>
+
+          <!-- Sub-section 2: Home Screen Customization -->
+          <div class="settings-pane hidden" data-spane="home">
+            <div class="set-group">
+              <div class="set-label">Default Launch Screen</div>
+              <div class="seg-row" id="seg-launch">
+                <button class="seg-btn active" data-launch="home" type="button">Home Hub</button>
+                <button class="seg-btn" data-launch="last" type="button">Last Live</button>
+                <button class="seg-btn" data-launch="mosaic" type="button">Mosaic</button>
+                <button class="seg-btn" data-launch="drift" type="button">Drift</button>
+              </div>
+            </div>
+            <div class="set-group">
+              <div class="set-label">Card Density</div>
+              <div class="seg-row" id="seg-density">
+                <button class="seg-btn active" data-density="comfortable" type="button">Comfortable</button>
+                <button class="seg-btn" data-density="compact" type="button">Compact</button>
+              </div>
+            </div>
+            <label class="set-toggle">
+              <span><strong>Hero Auto-Rotate</strong><small>Cycle featured spotlight slides every 8 seconds</small></span>
+              <input type="checkbox" id="chk-hero-rotate" checked />
+            </label>
+            <label class="set-toggle">
+              <span><strong>Show Card Time Badges</strong><small>Display local time &amp; solar icon on thumbnails</small></span>
+              <input type="checkbox" id="chk-card-badges" checked />
+            </label>
+            <div class="set-label" style="margin-top:6px">Visible Home Sections</div>
+            <div class="set-toggle-grid">
+              <label class="set-toggle sm"><span>Hero Spotlight</span><input type="checkbox" data-home-vis="homeShowHero" checked /></label>
+              <label class="set-toggle sm"><span>Category Bar</span><input type="checkbox" data-home-vis="homeShowRealms" checked /></label>
+              <label class="set-toggle sm"><span>Keep Watching</span><input type="checkbox" data-home-vis="homeShowContinue" checked /></label>
+              <label class="set-toggle sm"><span>My List</span><input type="checkbox" data-home-vis="homeShowSaved" checked /></label>
+              <label class="set-toggle sm"><span>Top 10 Featured</span><input type="checkbox" data-home-vis="homeShowTop10" checked /></label>
+              <label class="set-toggle sm"><span>Expeditions</span><input type="checkbox" data-home-vis="homeShowExpeditions" checked /></label>
+              <label class="set-toggle sm"><span>Sunlit Row</span><input type="checkbox" data-home-vis="homeShowSunlit" checked /></label>
+              <label class="set-toggle sm"><span>After Dark Row</span><input type="checkbox" data-home-vis="homeShowNight" checked /></label>
+            </div>
+            <button class="pill-mini" id="btn-reset-home" type="button">Reset Home Layout</button>
+          </div>
+
+          <!-- Sub-section 3: Playback & Controls -->
+          <div class="settings-pane hidden" data-spane="playback">
+            <div class="set-group">
+              <div class="set-label">Controls Auto-Hide Delay</div>
+              <div class="seg-row" id="seg-hud-timeout">
+                <button class="seg-btn" data-hsec="3" type="button">3s</button>
+                <button class="seg-btn" data-hsec="5" type="button">5s</button>
+                <button class="seg-btn active" data-hsec="7" type="button">7s</button>
+                <button class="seg-btn" data-hsec="12" type="button">12s</button>
+                <button class="seg-btn" data-hsec="0" type="button">Never</button>
+              </div>
+            </div>
+            <div class="set-group">
+              <div class="set-label">Interface Layout Mode</div>
+              <div class="seg-row" id="seg-uimode">
+                <button class="seg-btn active" data-uimode="auto" type="button">Auto</button>
+                <button class="seg-btn" data-uimode="tv" type="button">Force TV</button>
+                <button class="seg-btn" data-uimode="standard" type="button">Standard</button>
+              </div>
+            </div>
+            <label class="set-toggle">
+              <span><strong>Start Streams Unmuted</strong><small>Play live audio by default when tuning streams</small></span>
+              <input type="checkbox" id="chk-start-unmuted" checked />
+            </label>
+            <label class="set-toggle">
+              <span><strong>Skip Offline Feeds in Drift</strong><small>Automatically advance past unavailable streams</small></span>
+              <input type="checkbox" id="chk-drift-skip" checked />
+            </label>
+            <label class="set-toggle">
+              <span><strong>Corner Card on Up/Down Skip</strong><small>Briefly display stream info when surfing with hidden controls</small></span>
+              <input type="checkbox" id="chk-peek-skip" checked />
+            </label>
+          </div>
+
+          <!-- Sub-section 4: Quick Tools & Areas -->
+          <div class="settings-pane hidden" data-spane="tools">
+            <div class="pop-action-grid settings-tools-grid">
+              <button class="pill-mini" id="btn-pop-mosaic-pick" type="button">Choose Mosaic Streams</button>
+              <button class="pill-mini" id="btn-pop-drift-pick" type="button">Choose a Drift</button>
+              <button class="pill-mini" id="btn-pop-fs" data-fs-toggle type="button">Fullscreen App</button>
+              <button class="pill-mini" id="btn-pop-zen" type="button">Hide Controls / Pure View</button>
+              <button class="pill-mini" id="btn-pop-pip" type="button">Picture-in-Pic</button>
+              <button class="pill-mini" id="btn-pop-map" type="button">World Map</button>
+              <button class="pill-mini" id="btn-pop-exp" type="button">Expeditions</button>
+              <button class="pill-mini" id="btn-pop-home" type="button">Home Screen</button>
+            </div>
+          </div>
+
+          <!-- Sub-section 5: Beta Labs (Opt-In Experimental Features) -->
+          <div class="settings-pane hidden" data-spane="beta">
+            <div class="beta-feature-card">
+              <div class="beta-fc-head">
+                <div>
+                  <div class="beta-fc-title">Scene X-Ray <span class="beta-tag">BETA</span></div>
+                  <p class="beta-fc-desc">Amazon X-Ray&ndash;style live context overlay powered purely by public browser APIs: regional species checklists (iNaturalist), live weather (Open-Meteo), ISS orbital telemetry, and USGS volcanic seismic feeds.</p>
+                </div>
+              </div>
+              <label class="set-toggle">
+                <span><strong>Enable Scene X-Ray Button</strong><small>Shows the X-Ray button while watching streams (shortcut: X)</small></span>
+                <input type="checkbox" id="chk-xray-beta" />
+              </label>
+              <label class="set-toggle">
+                <span><strong>Auto-Load Regional Context</strong><small>Fetch nearby species &amp; weather automatically when X-Ray opens</small></span>
+                <input type="checkbox" id="chk-xray-autoload" checked />
+              </label>
+              <div class="beta-caps-grid" id="xray-beta-caps">
+                <span class="beta-cap-chip ok">iNaturalist Live</span>
+                <span class="beta-cap-chip ok">Open-Meteo Weather</span>
+                <span class="beta-cap-chip ok">WhereTheISS Orbit</span>
+                <span class="beta-cap-chip ok">USGS Seismic</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-section 6: Data & About -->
+          <div class="settings-pane hidden" data-spane="data">
+            <div class="set-stats" id="settings-stats">NatureFlix (Nat-Flix)</div>
+            <div class="pop-action-grid settings-tools-grid">
+              <button class="pill-mini" id="btn-clear-recents" type="button">Clear Keep Watching</button>
+              <button class="pill-mini" id="btn-reset-settings" type="button">Reset All Settings</button>
+              <button class="pill-mini" id="btn-clear-cache" type="button">Clear Cache &amp; Reload</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Drift Tour Picker Modal (shown when clicking Drift on a stream not in a tour) -->
+    <div class="picker-modal hidden" id="drift-picker" role="dialog" aria-modal="true" aria-label="Choose a Drift Expedition">
+      <div class="modal-head">
+        <div>
+          <h3>Choose a Drift</h3>
+          <span class="modal-sub" id="drift-picker-sub">Select a tour to start auto-pilot drifting</span>
+        </div>
+        <button class="pop-close-x" data-close-pop aria-label="Close Drift Picker">&times;</button>
+      </div>
+      <div class="drift-picker-list" id="drift-picker-list"></div>
+    </div>
+
+    <!-- Mosaic Wall Builder & Stream Picker Modal -->
+    <div class="picker-modal hidden" id="mosaic-builder" role="dialog" aria-modal="true" aria-label="Build Mosaic Wall">
+      <div class="modal-head">
+        <div>
+          <h3 id="mb-title">Build 4-Cam Mosaic</h3>
+          <span class="modal-sub" id="mb-sub">Your current stream is locked in Slot 1 — choose or customize the others</span>
+        </div>
+        <button class="pop-close-x" data-close-pop aria-label="Close Mosaic Builder">&times;</button>
+      </div>
+
+      <!-- View A: 2x2 Slot Overview -->
+      <div id="mb-slots-view">
+        <div class="mb-presets" id="mb-presets">
+          <button class="pill-mini" data-mb-preset="realm" type="button">Match Realm</button>
+          <button class="pill-mini" data-mb-preset="earth" type="button">Earth Matrix</button>
+          <button class="pill-mini" data-mb-preset="ocean" type="button">Oceans</button>
+          <button class="pill-mini" data-mb-preset="volcano" type="button">Volcanoes</button>
+          <button class="pill-mini" data-mb-preset="sta" type="button">St. Aug</button>
+          <button class="pill-mini" data-mb-preset="shuffle" type="button">Shuffle 2–4</button>
+        </div>
+        <div class="mb-grid" id="mb-grid"></div>
+        <div class="mb-footer">
+          <div class="seg-row mb-layout-seg" id="mb-layout-seg">
+            <button class="seg-btn active" data-mbl="grid" type="button">2×2 Grid</button>
+            <button class="seg-btn" data-mbl="focus" type="button">1+3 Focus</button>
+          </div>
+          <div class="mb-foot-actions">
+            <button class="cta-nf-list sm" data-close-pop type="button">Cancel</button>
+            <button class="cta-nf-play sm" id="btn-mb-launch" type="button">Launch 4-Cam Wall</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- View B: Inline Stream Picker for a Slot -->
+      <div id="mb-pick-view" class="hidden">
+        <div class="mb-pick-bar">
+          <button class="pill-mini" id="btn-mb-back" type="button">← Back to Slots</button>
+          <div class="atlas-search mb-search">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input id="mb-search-input" type="search" placeholder="Filter cameras…" autocomplete="off" />
+          </div>
+        </div>
+        <div class="mb-pick-realms" id="mb-pick-realms"></div>
+        <div class="mb-pick-grid" id="mb-pick-grid"></div>
+      </div>
+    </div>
+
+    <!-- ======================================================================
+         THE EXPLORE ATLAS OVERLAY (Blurred Glass World Browser)
+         ====================================================================== -->
+    <aside id="atlas" class="atlas hidden" role="dialog" aria-modal="true" aria-label="Observatory World Atlas">
+      <div class="atlas-shell">
+        <header class="atlas-header">
+          <div class="atlas-top-strip">
+            <div class="atlas-brand">
+              <span class="atlas-logo"></span>
+              <div>
+                <h2>NatureFlix World Atlas</h2>
+                <span class="atlas-sub" id="atlas-sub">317 windows around Earth &amp; Orbit</span>
+              </div>
+            </div>
+
+            <div class="atlas-head-actions">
+              <button class="atlas-home-btn" id="btn-atlas-home" title="Return to Home Screen (H)">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+                <span>Home</span>
+              </button>
+              <button class="glass-round" id="btn-atlas-fs" data-fs-toggle title="Toggle Whole-App Fullscreen (F)" aria-label="Toggle Fullscreen">
+                <svg class="ic ic-fs-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                <svg class="ic ic-fs-exit hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              </button>
+              <button class="glass-round" id="btn-atlas-close" title="Close Atlas (Esc)" aria-label="Close">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="atlas-tabs" role="tablist">
+            <button class="atlas-tab active" data-tab="portals">Portals</button>
+            <button class="atlas-tab" data-tab="map">World Map</button>
+            <button class="atlas-tab" data-tab="expeditions">Expeditions</button>
+          </div>
+
+          <div class="atlas-right">
+            <div class="atlas-search">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+              <input id="atlas-search-input" type="search" placeholder="Search places, wildlife, volcanoes…" autocomplete="off" />
+              <button id="atlas-search-clear" class="clear-x hidden">&times;</button>
+            </div>
+          </div>
+        </header>
+
+        <!-- Portals Filter Strip -->
+        <div class="atlas-filters" id="atlas-filters">
+          <div class="biome-ribbon" id="biome-ribbon"></div>
+          <div class="solar-filters">
+            <button class="solar-pill active" data-solar="all">All</button>
+            <button class="solar-pill" data-solar="day">☀ Sunlit</button>
+            <button class="solar-pill" data-solar="night">☽ Night</button>
+            <button class="solar-pill" data-solar="fav">★ Saved</button>
+            <label class="only24-check">
+              <input type="checkbox" id="chk-24x7" />
+              <span>24/7 Only</span>
+            </label>
+            <button class="atlas-drift-btn hidden" id="btn-atlas-drift" type="button" title="Start a drift with all cameras in this view">▶ Drift All</button>
+            <span class="filter-result-count" id="filter-result-count"></span>
+          </div>
+        </div>
+
+        <!-- View 1: Portals Card Gallery -->
+        <div class="atlas-body" id="view-portals">
+          <div class="portal-grid" id="portal-grid"></div>
+        </div>
+
+        <!-- View 2: Interactive Planet Map with Solar Terminator -->
+        <div class="atlas-body hidden" id="view-map"></div>
+
+        <!-- View 3: Curated Expeditions (Auto-Pilot Tours) -->
+        <div class="atlas-body hidden" id="view-expeditions">
+          <div class="expedition-grid" id="expedition-grid"></div>
+        </div>
+
+        <!-- Atlas Quick Mobile Footer Nav -->
+        <div class="atlas-quick-footer">
+          <button class="pill-mini" id="btn-atlas-footer-home">⌂ Home</button>
+          <button class="pill-mini" id="btn-atlas-footer-window">▶ Live Window</button>
+          <button class="pill-mini" id="btn-atlas-footer-mosaic">⊞ Mosaic Wall</button>
+          <button class="pill-mini" id="btn-atlas-footer-drift">↻ World Drift</button>
+        </div>
+      </div>
+    </aside>
+    <!-- Scene X-Ray (Beta) Overlay Panel (Amazon X-Ray style) -->
+    <aside id="xray-panel" class="xray-panel hidden" role="complementary" aria-label="Scene X-Ray"></aside>
+
+    <!-- PWA Update / Offline Banner & iOS Install Sheet -->
+    <div class="pwa-banner hidden" id="pwa-banner" role="status" aria-live="polite"></div>
+
+    <div class="pwa-sheet-backdrop hidden" id="pwa-ios-sheet" role="dialog" aria-modal="true" aria-label="Install NatureFlix on iOS">
+      <div class="pwa-sheet">
+        <img src="./icons/apple-touch-icon.png" alt="" class="pwa-sheet-icon" />
+        <h3>Install NatureFlix</h3>
+        <p>Add Nat-Flix (NatureFlix) to your Home Screen for an immersive full-screen app.</p>
+        <ol class="pwa-ios-steps">
+          <li>Tap the <strong>Share</strong> button in Safari&apos;s toolbar.</li>
+          <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+          <li>Tap <strong>Add</strong> in the top-right corner.</li>
+        </ol>
+        <button type="button" class="cta-primary pwa-sheet-btn" id="btn-close-ios-sheet">Got It</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./hls.min.js"></script>
+  <script src="./world_data.js"></script>
+  <script src="./world_map.js"></script>
+  <script src="./soundscapes.js"></script>
+  <script src="./xray.js"></script>
+  <script src="./app.js"></script>
+  <script src="./pwa.js"></script>
+</body>
+</html>
